@@ -1,0 +1,49 @@
+# 本机配置与凭据（仓库只保留示例或源码，不发布个人配置）
+config.toml
+config.*.toml
+.env
+.env.*
+!.env.example
+
+# 运行数据与日志
+/data/
+/logs/
+*.log
+*.pid
+
+# Python 字节码、测试与构建缓存
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# 本地虚拟环境
+.venv/
+venv/
+
+# 备份、补丁与临时文件
+*.bak
+*.bak-*
+*.bak.*
+*.orig
+*.rej
+*.tmp
+*.temp
+*~
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+Desktop.ini
