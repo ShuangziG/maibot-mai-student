@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>她的高中</title>
+<style>
+/* ============================================================ 手帐纸面
+   全部用 CSS 渐变与内联 SVG，不引用任何外部文件（宿主 CSP：default-src 'none'）。
+   暗色由宿主在 <html> 上切 .dark 来通知，这里换成「夜里的手帐」。 */
+:root{
+  --paper:#FBF8F1; --grid:#E9E3D5; --card:#FFFDF8; --line:#D8CFBC;
+  --ink:#3A332A; --ink2:#7A7061; --ink3:#A79C8B;
+  --pink:#F7A8B8; --pink-soft:#FCE4E9;
+  --yellow:#F9D76B; --yellow-soft:#FDF3CC;
+  --mint:#8FD9C0; --mint-soft:#E0F5EE;
+  --blue:#8EC5E8; --blue-soft:#E2F0FA;
+  --violet:#C3B1F0; --violet-soft:#EEE8FC;
+  --orange:#F5B181; --orange-soft:#FDE9DA;
+  --red:#E2674F; --green:#2E8B6E;
+  --sketch:255px 15px 225px 15px/15px 225px 15px 255px;
+  --sketch2:15px 225px 15px 255px/255px 15px 225px 15px;
+  --hand:"KaiTi","STKaiti","楷体","Kaiti SC","AR PL UKai CN",serif;
+  --body:var(--maibot-font-body,"Microsoft YaHei","PingFang SC",system-ui,sans-serif);
+  --k-class:#F5B181; --k-study:#C3B1F0; --k-break:#F9D76B;
+  --k-meal:#8FD9C0; --k-rest:#EFE6D3; --k-free:#FCE4E9; --k-sleep:#D9D2C4;
+}
+.dark{
+  --paper:#2A2620; --grid:#373128; --card:#332E26; --line:#4B4336;
+  --ink:#F1E9DA; --ink2:#C4B9A6; --ink3:#8F8676;
+  --pink:#C9778B; --pink-soft:#4A2F36;
+  --yellow:#C9A542; --yellow-soft:#4A3F1E;
+  --mint:#5FA98F; --mint-soft:#274037;
+  --blue:#5B8FB5; --blue-soft:#243A4A;
+  --violet:#8B78C4; --violet-soft:#332C4C;
+  --orange:#B8794C; --orange-soft:#4A3222;
+  --red:#E27963; --green:#5FBF9C;
+  --k-class:#8A5A3A; --k-study:#5A4C8A; --k-break:#8A7330;
+  --k-meal:#3E7A66; --k-rest:#3F3A31; --k-free:#6B4048; --k-sleep:#443F36;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{color-scheme:light dark}
+body{
+  font-family:var(--body);color:var(--ink);line-height:1.6;
+  background-color:var(--paper);
+  background-image:
+    linear-gradient(var(--grid) 1px,transparent 1px),
+    linear-gradient(90deg,var(--grid) 1px,transparent 1px);
+  background-size:26px 26px;
+}
+.page{max-width:1340px;margin:0 auto;padding:26px 30px 60px;container-type:inline-size}
+.hand{font-family:var(--hand)}
+
+/* 宿主注入的样式里有一条 :focus{outline:none!important}，会把手帐风的焦点圈吃掉；
+   用更高的优先级盖回来——键盘操作要看得见。 */
+.page :focus{outline:2px dashed var(--red)!important;outline-offset:2px}
+
+/* ---------- 抬头 */
+header{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.brand{display:flex;align-items:center;gap:14px}
+.stamp{width:56px;height:56px;border:2px solid var(--red);border-radius:50%;flex:none;
+  display:flex;align-items:center;justify-content:center;transform:rotate(-9deg);
+  color:var(--red);font-family:var(--hand);font-size:15px;line-height:1.05;text-align:center;
+  background:color-mix(in srgb,var(--card) 70%,transparent)}
+h1{font-family:var(--hand);font-size:34px;font-weight:700;letter-spacing:1px}
+.meta{font-size:13.5px;color:var(--ink2);margin-top:2px}
+.tags{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.tag{font-family:var(--hand);font-size:15px;padding:5px 14px;border:1.5px solid var(--ink);
+  border-radius:var(--sketch);background:var(--card);box-shadow:2px 3px 0 rgba(58,51,42,.08)}
+.tag b{color:var(--red)}
+.dark .tag,.dark .card,.dark .note{box-shadow:2px 3px 0 rgba(0,0,0,.35)}
+
+/* ---------- 索引贴（页签） */
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 20px;padding:0 4px}
+.tab{font-family:var(--hand);font-size:17px;padding:6px 18px;border:1.5px solid var(--ink);
+  border-bottom:none;border-radius:14px 14px 0 0;background:color-mix(in srgb,var(--card) 55%,transparent);
+  color:var(--ink2);cursor:pointer}
+.tab.is-on{background:var(--card);color:var(--ink);transform:translateY(1.5px)}
+.tab:hover{color:var(--ink)}
+
+/* ---------- 卡片 */
+.card{position:relative;background:var(--card);border:1.6px solid var(--ink);
+  border-radius:var(--sketch);padding:22px 24px 20px;margin-bottom:26px;
+  box-shadow:3px 4px 0 rgba(58,51,42,.08)}
+.card.alt{border-radius:var(--sketch2)}
+.card-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:13px}
+.card-title{font-family:var(--hand);font-size:22px;font-weight:700;letter-spacing:.5px}
+.card-sub{font-size:12.5px;color:var(--ink3);text-align:right}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:8px;vertical-align:2px}
+.tape{position:absolute;width:86px;height:26px;top:-12px;left:26px;transform:rotate(-4deg);
+  background:color-mix(in srgb,var(--yellow) 72%,transparent);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.tape.t-pink{background:color-mix(in srgb,var(--pink) 70%,transparent)}
+.tape.t-mint{background:color-mix(in srgb,var(--mint) 75%,transparent)}
+.tape.t-blue{background:color-mix(in srgb,var(--blue) 75%,transparent)}
+.tape.t-violet{background:color-mix(in srgb,var(--violet) 78%,transparent)}
+.hl{background:linear-gradient(transparent 58%,var(--yellow) 58%,var(--yellow) 92%,transparent 92%);padding:0 3px}
+.hl-m{background:linear-gradient(transparent 58%,var(--mint-soft) 58%,var(--mint-soft) 92%,transparent 92%);padding:0 3px}
+
+/* ---------- 两栏 */
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:30px;align-items:start}
+.col{min-width:0}
+@container (max-width:1060px){
+  .cols{grid-template-columns:minmax(0,1fr)}
+  .side{order:2}
+}
+
+/* ---------- 此刻 */
+.now-title{font-family:var(--hand);font-size:38px;font-weight:700;margin:2px 0 6px;line-height:1.2}
+.pill{display:inline-block;font-size:13px;padding:2px 11px;border:1.4px solid var(--ink);
+  border-radius:var(--sketch2);margin-left:8px;vertical-align:8px;background:var(--card)}
+.pill.p1{background:var(--orange-soft)}
+.pill.p2{background:var(--blue-soft)}
+.pill.p3{background:var(--mint-soft)}
+.now-sub{font-size:14px;color:var(--ink2)}
+.bar{height:13px;border:1.5px solid var(--ink);border-radius:var(--sketch2);
+  background:var(--card);overflow:hidden;margin:12px 0 5px}
+.bar>i{display:block;height:100%;background:repeating-linear-gradient(45deg,var(--yellow) 0 7px,color-mix(in srgb,var(--yellow) 82%,#000) 7px 14px)}
+.bar-label{display:flex;justify-content:space-between;font-size:12.5px;color:var(--ink3)}
+.band{position:relative;height:34px;border:1.5px solid var(--ink);border-radius:var(--sketch2);
+  overflow:hidden;display:flex;background:var(--card);margin-top:16px}
+.band i{display:block;height:100%}
+.k-class{background:var(--k-class)}.k-study{background:var(--k-study)}.k-break{background:var(--k-break)}
+.k-meal{background:var(--k-meal)}.k-rest{background:var(--k-rest)}.k-free{background:var(--k-free)}
+.k-sleep{background:var(--k-sleep)}.k-exam{background:var(--red)}
+.nowmark{position:absolute;top:-4px;bottom:-4px;width:2.5px;background:var(--red)}
+.axis{display:flex;justify-content:space-between;font-size:11.5px;color:var(--ink3);margin-top:3px}
+.legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:9px;font-size:12.5px;color:var(--ink2)}
+.legend span{display:flex;align-items:center;gap:5px}
+.legend i{width:14px;height:9px;border:1.2px solid var(--ink);border-radius:2px;display:inline-block}
+
+/* ---------- 她自己在过的时间 */
+.thread{border:1.6px dashed var(--ink);border-radius:var(--sketch2);padding:15px 17px;background:var(--pink-soft)}
+.thread-top{display:flex;gap:14px;align-items:flex-start}
+.thread-ico{width:46px;height:46px;border:1.5px solid var(--ink);border-radius:var(--sketch);
+  background:var(--card);display:flex;align-items:center;justify-content:center;font-size:22px;flex:none}
+.thread h3{font-family:var(--hand);font-size:21px;line-height:1.3}
+.thread .t-sub{font-size:13px;color:var(--ink2);margin-top:1px}
+.mini-bar{height:9px;border:1.3px solid var(--ink);border-radius:99px;background:var(--card);margin:9px 0 7px;overflow:hidden}
+.mini-bar>i{display:block;height:100%;background:var(--pink)}
+.why{font-size:13.5px;color:var(--ink2)}
+.why b{color:var(--ink)}
+.wish{list-style:none;margin-top:14px}
+.wish li{display:flex;align-items:center;gap:12px;padding:9px 12px;border-bottom:1.4px dashed var(--line);font-size:15px}
+.wish li:last-child{border-bottom:none}
+.box{width:19px;height:19px;border:1.6px solid var(--ink);border-radius:4px;flex:none;
+  display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--red);transform:rotate(-3deg)}
+.box.done{background:var(--mint-soft)}
+.wish .txt{flex:1;min-width:0}
+.wish li.done .txt{text-decoration:line-through;color:var(--ink3)}
+.wish .st{font-size:12.5px;color:var(--ink3);font-family:var(--hand);white-space:nowrap}
+.wish li.now{background:var(--yellow-soft);border-radius:var(--sketch2);border-bottom:none;margin:4px 0}
+.wish li.now .st{color:var(--red)}
+
+/* ---------- 体征 */
+.vitals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+@container (max-width:620px){.vitals{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.vital{border:1.5px solid var(--ink);border-radius:var(--sketch);padding:10px 12px;background:var(--card);
+  box-shadow:2px 3px 0 rgba(58,51,42,.07)}
+.vital:nth-child(2n){border-radius:var(--sketch2)}
+.vital .k{font-size:12.5px;color:var(--ink2);display:flex;justify-content:space-between}
+.vital .v{font-family:var(--hand);font-size:28px;font-weight:700;line-height:1.15}
+.vital .l{height:7px;border:1.2px solid var(--ink);border-radius:99px;overflow:hidden;background:var(--card);margin-top:4px}
+.vital .l i{display:block;height:100%}
+.vital.warn{background:color-mix(in srgb,var(--red) 14%,var(--card));border-color:var(--red)}
+.vital.warn .v{color:var(--red)}
+
+/* ---------- 事件 */
+.ev{list-style:none}
+.ev li{display:flex;gap:12px;padding:9px 0;border-bottom:1.4px dashed var(--line);font-size:14.5px;align-items:baseline}
+.ev li:last-child{border-bottom:none}
+.ev .t{font-family:var(--hand);font-size:15px;color:var(--ink3);width:46px;flex:none}
+.ev .d{width:9px;height:9px;border-radius:50%;flex:none;border:1.2px solid var(--ink);transform:translateY(1px)}
+.ev .x{flex:1;min-width:0}
+.ev .k{font-size:12px;color:var(--ink3);margin-left:6px}
+.ev .m{font-family:var(--hand);font-size:14px;white-space:nowrap}
+.up{color:var(--green)}.down{color:var(--red)}
+.empty{padding:14px 4px;color:var(--ink3);font-size:14px}
+
+/* ---------- 便签：她刚想跟你说 */
+.note{position:relative;background:var(--yellow-soft);border:1.5px solid var(--ink);
+  border-radius:var(--sketch);padding:22px 22px 20px;margin-bottom:26px;
+  box-shadow:4px 6px 0 rgba(58,51,42,.1);transform:rotate(-1.1deg)}
+.note .n-title{font-family:var(--hand);font-size:19px;margin-bottom:6px}
+.note p{font-family:var(--hand);font-size:19px;line-height:1.55}
+.note .n-foot{font-size:12.5px;color:var(--ink2);margin-top:8px}
+.note.quiet{transform:none;background:var(--card)}
+
+/* ---------- 课表 */
+.tt{width:100%;border-collapse:separate;border-spacing:5px;font-size:13px}
+.tt th{font-family:var(--hand);font-weight:400;font-size:15px;color:var(--ink2);padding-bottom:2px}
+.tt th.today{color:var(--red);font-weight:700}
+.tt td:first-child{font-size:12.5px;color:var(--ink3);white-space:nowrap;padding-right:4px}
+.cell{border:1.4px solid var(--ink);border-radius:var(--sketch2);padding:5px 2px;text-align:center;
+  background:var(--card);font-family:var(--hand);font-size:14px;min-height:28px;white-space:nowrap;overflow:hidden}
+.cell.hot{background:var(--orange-soft)}
+.cell.today{background:var(--yellow-soft);border-width:1.8px;font-weight:700}
+.cell.home{border-style:dashed;color:var(--ink3);background:transparent}
+.cell.exam{background:color-mix(in srgb,var(--red) 16%,var(--card));border-color:var(--red)}
+.week-nav{display:flex;align-items:center;gap:8px;justify-content:flex-end;margin-bottom:6px}
+.btn{font-family:var(--hand);font-size:15px;padding:4px 12px;border:1.4px solid var(--ink);
+  border-radius:var(--sketch);background:var(--card);color:var(--ink);cursor:pointer}
+.btn:hover{background:var(--yellow-soft)}
+.btn[disabled]{opacity:.45;cursor:default}
+.btn.ghost{border-style:dashed;color:var(--ink2)}
+.btn.danger{border-color:var(--red);color:var(--red)}
+
+/* ---------- 关系 */
+.rel{display:flex;align-items:center;gap:11px;padding:9px 0;border-bottom:1.4px dashed var(--line)}
+.rel:last-child{border-bottom:none}
+.av{width:38px;height:38px;border:1.5px solid var(--ink);border-radius:var(--sketch);flex:none;
+  display:flex;align-items:center;justify-content:center;font-family:var(--hand);font-size:17px;background:var(--card)}
+.rel .nm{font-family:var(--hand);font-size:17px}
+.rel .rl{font-size:12px;color:var(--ink3)}
+.rel .clos{flex:1;height:8px;border:1.3px solid var(--ink);border-radius:99px;overflow:hidden;
+  background:var(--card);max-width:120px}
+.rel .clos i{display:block;height:100%;background:var(--mint)}
+.rel .act{margin-left:auto}
+.recall{font-family:var(--hand);font-size:17.5px;line-height:1.65}
+
+/* ---------- 名次 */
+.chart{width:100%;height:auto;display:block;margin:6px 0 4px}
+.tbl{width:100%;border-collapse:collapse;font-size:13.5px}
+.tbl th,.tbl td{padding:7px 8px;border-bottom:1.4px dashed var(--line);text-align:right}
+.tbl th:first-child,.tbl td:first-child{text-align:left}
+.tbl th{font-family:var(--hand);font-weight:400;color:var(--ink2);font-size:14.5px}
+
+/* ---------- 回忆 */
+.mem{padding:10px 0;border-bottom:1.4px dashed var(--line)}
+.mem:last-child{border-bottom:none}
+.mem .mh{display:flex;gap:10px;align-items:baseline;font-size:12.5px;color:var(--ink3)}
+.mem .mt{font-size:15px;margin-top:2px}
+.term{font-family:var(--hand);font-size:17px;color:var(--ink2);margin:14px 0 4px}
+
+/* ---------- 工具条 */
+.tools{margin-top:6px}
+.tools .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.tools .lbl{font-size:13px;color:var(--ink2);min-width:74px}
+.kv{font-size:13px;color:var(--ink2)}
+.kv b{color:var(--ink);font-weight:600}
+.diag{font-size:12.5px;color:var(--ink2);line-height:1.7;white-space:pre-wrap;word-break:break-all}
+
+/* ---------- 提示条（浮层）
+   layout=document 时 iframe 会被撑到整页高度，position:fixed 贴的是整页底部而不是可见区。
+   宿主给了 --maibot-viewport-top / --maibot-viewport-height，按它们定位。 */
+.toast{position:fixed;left:50%;z-index:60;transform:translateX(-50%);
+  top:calc(var(--maibot-viewport-top,0px) + var(--maibot-viewport-height,80vh) - 76px);
+  max-width:min(520px,86vw);padding:8px 16px;border:1.5px solid var(--ink);border-radius:99px;
+  background:var(--ink);color:var(--paper);font-size:13.5px;text-align:center;
+  opacity:0;transition:opacity .2s ease;pointer-events:none}
+.toast.on{opacity:.96}
+footer{text-align:center;font-size:12.5px;color:var(--ink3);margin-top:10px}
+</style>
+</head>
+<body>
+<div class="page" id="page">
+  <header>
+    <div class="brand">
+      <div class="stamp">麦麦<br>的<br>今天</div>
+      <div>
+        <h1>麦麦的一天</h1>
+        <div class="meta" id="meta">正在翻开本子……</div>
+      </div>
+    </div>
+    <div class="tags" id="tags"></div>
+  </header>
+
+  <nav class="tabs" id="tabs" role="tablist"></nav>
+
+  <div id="view"><div class="card"><div class="empty">正在翻开本子……</div></div></div>
+
+  <footer id="foot"></footer>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+/* ============================================================ 小工具 */
+var ESC = {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"};
+var TABS = [["today","今日"],["week","课表"],["rank","名次"],["people","关系"],["memory","回忆"]];
+var VIEW = {tab:"today", snap:null, week:null, weekNo:0, weekTotal:20, busy:false,
+            tools:false, resetArmed:false, toastTimer:0};
+var KIND_LABEL = {class:"上课", study:"自习", break:"课间", meal:"吃饭",
+                  rest:"休息", free:"自由", sleep:"睡觉"};
+var NEEDS = [["sleep_debt","睡债",1],["fatigue","疲劳",1],["hunger","饿",1],
+             ["stress","压力",1],["mood","情绪",1],["focus","专注",1],
+             ["health","健康",1],["money","零花",0]];
+var NEED_COLOR = {sleep_debt:"var(--violet)", fatigue:"var(--red)", hunger:"var(--mint)",
+                  stress:"var(--violet)", mood:"var(--mint)", focus:"var(--blue)",
+                  health:"var(--mint)", money:"var(--yellow)"};
+
+function esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g, function(c){ return ESC[c] || c; }); }
+function num(v, d){ var n = Number(v); return isFinite(n) ? n : (d == null ? 0 : d); }
+function clamp01(v){ return Math.max(0, Math.min(1, num(v, 0))); }
+function pct(v){ return Math.round(clamp01(v) * 100); }
+function hm(t){ var p = String(t == null ? "0:0" : t).split(":"); return (parseInt(p[0],10)||0)*60 + (parseInt(p[1],10)||0); }
+function fmtSigned(v){ var n = num(v,0); return (n > 0 ? "+" : "") + n.toFixed(1); }
+function hhmm(t){ return String(t || "").slice(0,5); }
+function $(id){ return document.getElementById(id); }
+function clockText(iso){ return hhmm(String(iso || "").slice(11,16)); }
+function dayOf(iso){ return String(iso || "").slice(0,10); }
+function money(v){ return "¥" + Math.round(num(v,0)); }
+
+function toast(text, ms){
+  var el = $("toast");
+  el.textContent = String(text || "");
+  el.className = "toast on";
+  clearTimeout(VIEW.toastTimer);
+  VIEW.toastTimer = setTimeout(function(){ el.className = "toast"; }, ms || 2600);
+}
+
+/* ============================================================ 宿主桥 */
+function bridge(){
+  var b = window.maibot;
+  return (b && typeof b.query === "function" && typeof b.action === "function") ? b : null;
+}
+function waitBridge(cb){
+  var done = false;
+  function fire(){ if(done) return; done = true; cb(); }
+  if(bridge()){ fire(); return; }
+  var tries = 0;
+  var timer = setInterval(function(){
+    tries += 1;
+    if(bridge() || tries > 60){ clearInterval(timer); fire(); }
+  }, 100);
+  window.addEventListener("maibot:ready", fire);
+}
+
+function load(quiet){
+  var b = bridge();
+  if(!b){ VIEW.snap = null; render(); return; }
+  if(!quiet) setBusy(true);
+  b.query("snapshot", {}).then(function(d){
+    applySnapshot(d);
+    if(!quiet) setBusy(false);
+  }, function(err){
+    VIEW.snap = {error: msg(err)};
+    setBusy(false);
+    render();
+  });
+}
+function loadWeek(n){
+  var b = bridge();
+  if(!b) return;
+  b.query("week", {week_no: n}).then(function(d){
+    if(d && !d.error){ VIEW.week = d; VIEW.weekNo = num(d.week_no, n); VIEW.weekTotal = num(d.total_weeks, 20); }
+    render();
+  }, function(){ /* 课表取不到就保留上一份 */ });
+}
+function applySnapshot(d){
+  if(!d || d.error){ VIEW.snap = {error: (d && d.error) || "快照是空的"}; render(); return; }
+  VIEW.snap = d;
+  var ui = d.ui || {};
+  var weekNo = num((ui.current_week) || ((d.meta || {}).week_no), 1);
+  if(VIEW.weekNo !== weekNo || !VIEW.week){ VIEW.weekNo = weekNo; loadWeek(weekNo); }
+  render();
+}
+function setBusy(on){ VIEW.busy = !!on; var el = $("refreshBtn"); if(el) el.disabled = !!on; }
+
+function act(name, args, okText){
+  var b = bridge();
+  if(!b || VIEW.busy) return;
+  setBusy(true);
+  b.action(name, args || {}).then(function(out){
+    setBusy(false);
+    if(!out || out.ok === false || out.error){ toast((out && (out.error || out.reason)) || "没做成"); return; }
+    if(out.snapshot) applySnapshot(out.snapshot);
+    if(okText) toast(okText);
+  }, function(err){ setBusy(false); toast("没做成：" + msg(err)); });
+}
+function msg(err){ if(!err) return "未知错误"; if(typeof err === "string") return err; if(err.message) return String(err.message); return String(err); }
+
+/* ============================================================ 抬头与页签 */
+function metaText(snap){
+  var ui = snap.ui || {}, meta = snap.meta || {}, now = snap.now || {};
+  var parts = [];
+  if(ui.semester_label) parts.push(ui.semester_label);
+  parts.push("第 " + num(ui.current_week || meta.week_no, 1) + " 周");
+  var at = String(now.at || "");
+  if(at){ parts.push(dayOf(at) + " " + ["周一","周二","周三","周四","周五","周六","周日"][num(now.weekday,0)]); }
+  if(ui.difficulty_label) parts.push(ui.difficulty_label);
+  return parts.join(" · ");
+}
+function tagsHTML(snap){
+  var meta = snap.meta || {}, ui = snap.ui || {}, said = (ui.intent || {}).said || {};
+  var out = "";
+  out += '<span class="tag">麦麦身体 <b>' + (meta.body_online ? "在线" : "本地影子") + "</b></span>";
+  var today = dayOf((snap.now || {}).at || "");
+  var count = (String(said.day || "") === today) ? num(said.count, 0) : 0;
+  var limit = num((ui.voice || {}).daily_limit, 6);
+  out += '<span class="tag">今天主动开口 <b>' + count + "</b> / " + limit + "</span>";
+  var med = ui.medication;
+  if(med && med.drug) out += '<span class="tag">按时吃药 <b>' + esc(med.drug) + "</b></span>";
+  return out;
+}
+function tabsHTML(){
+  var out = "";
+  TABS.forEach(function(t){
+    var on = VIEW.tab === t[0];
+    out += '<button class="tab' + (on ? " is-on" : "") + '" type="button" role="tab" aria-selected="' + (on ? "true" : "false") +
+      '" data-act="tab" data-tab="' + t[0] + '">' + t[1] + "</button>";
+  });
+  return out;
+}
+
+/* ============================================================ 此刻 */
+function nowCard(snap){
+  var now = snap.now || {}, meta = snap.meta || {};
+  var kind = String(now.kind || "");
+  var rhythm = now.rhythm || {};
+  var title = String(now.slot_name || "此刻");
+  if(now.subject) title += " · " + now.subject;
+  var pills = "";
+  pills += '<span class="pill p1">' + esc(KIND_LABEL[kind] || kind || "此刻") + "</span>";
+  var focus = clamp01((snap.needs || {}).focus);
+  pills += '<span class="pill p2">' + (focus >= 0.55 ? "还听得进去" : (focus >= 0.38 ? "有点走神" : "不太在状态")) + "</span>";
+  if(String(rhythm.evening || "") === "loose") pills += '<span class="pill p3">今天放学就回家</span>';
+
+  var left = num(now.left_minutes, 0);
+  var sub = hhmm(now.start) + " – " + hhmm(now.end) + " · 还剩 " + left + " 分钟 · 专注 " + Math.round(focus * 100);
+  var progress = pct(now.progress);
+
+  var band = "";
+  var rows = ((snap.today || {}).timeline) || [];
+  rows.forEach(function(row){
+    var span = Math.max(0, hm(row.end) - hm(row.start));
+    if(span <= 0) return;
+    band += '<i class="k-' + esc(row.kind || "free") + '" style="width:' + (span / 1440 * 100).toFixed(3) + '%"></i>';
+  });
+  var nowMin = 0;
+  var at = String(now.at || "");
+  if(at){ var t = at.slice(11,16); nowMin = hm(t); }
+  var mark = '<span class="nowmark" style="left:' + (nowMin / 1440 * 100).toFixed(2) + '%"></span>';
+
+  return '<section class="card">' +
+    '<span class="tape t-pink"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--pink)"></span>此刻</div>' +
+    '<div class="card-sub">在校的时间都是排好的</div></div>' +
+    '<div class="now-title">' + esc(title) + pills + "</div>" +
+    '<div class="now-sub">' + esc(sub) + "</div>" +
+    '<div class="bar"><i style="width:' + progress + '%"></i></div>' +
+    '<div class="bar-label"><span>' + esc(hhmm(now.start)) + "</span><span>本节进度 " + progress + "%</span><span>" + esc(hhmm(now.end)) + "</span></div>" +
+    '<div class="band">' + band + mark + "</div>" +
+    '<div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>' +
+    '<div class="legend">' +
+      '<span><i class="k-class"></i>上课</span><span><i class="k-study"></i>自习</span>' +
+      '<span><i class="k-break"></i>课间</span><span><i class="k-meal"></i>吃饭</span>' +
+      '<span><i class="k-rest"></i>休息</span><span><i class="k-free"></i>她自己的时间</span>' +
+      '<span><i class="k-sleep"></i>睡觉</span>' +
+    "</div>" +
+    "</section>";
+}
+
+/* ============================================================ 她自己在过的时间 */
+var TAG_ICON = {hobby:"🧩", study:"📝", social:"💬", chores:"🧹", outdoors:"🌳",
+               rest:"🛋", scroll:"📱", snack:"🍜"};
+function intentCard(snap){
+  var it = ((snap.ui || {}).intent) || {};
+  var thread = it.thread;
+  var out = '<section class="card alt"><span class="tape t-mint"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--mint)"></span>她自己在过的时间</div>' +
+    '<div class="card-sub">她空下来自己挑的事</div></div>';
+  if(thread && thread.title){
+    var icon = TAG_ICON[thread.tag] || "🧩";
+    out += '<div class="thread"><div class="thread-top">' +
+      '<div class="thread-ico">' + icon + "</div>" +
+      '<div style="flex:1;min-width:0">' +
+        "<h3>" + esc(thread.title) + "</h3>" +
+        '<div class="t-sub">已经第 ' + num(thread.segments, 1) + " 段 · 累计 " + num(thread.minutes, 0) +
+          " 分钟 · 完成 <span class=\"hl-m\">" + pct(thread.progress) + "%</span></div>" +
+        '<div class="mini-bar"><i style="width:' + pct(thread.progress) + '%"></i></div>' +
+        '<div class="why">为什么是它：<b>' + esc(thread.why) + "</b>" +
+          (thread.next_action ? "；" + esc(thread.next_action) : "") + "</div>" +
+      "</div></div></div>";
+  } else {
+    out += '<div class="thread"><div class="why">这会儿还没有特别想接着做的事——空下来的时候她就这样待着。</div></div>';
+  }
+  var wishes = it.wishes || [];
+  if(wishes.length){
+    out += '<ul class="wish">';
+    wishes.forEach(function(w){
+      var st = String(w.status || "todo");
+      var cls = st === "done" ? " class=\"done\"" : (st === "now" ? " class=\"now\"" : "");
+      var note = st === "done" ? "做完了" : (st === "now" ? "正在做" : (st === "dragging" ? "拖着" : "还没动"));
+      out += "<li" + cls + '><span class="box' + (st === "done" ? " done" : "") + '">' + (st === "done" ? "✓" : "") + "</span>" +
+        '<span class="txt">' + esc(w.text) + "</span>" +
+        '<span class="st">' + esc(w.note || note) + "</span></li>";
+    });
+    out += "</ul>";
+  }
+  var pref = it.pref || {};
+  var keys = Object.keys(pref);
+  if(keys.length){
+    keys.sort(function(a,b){ return num(pref[b]) - num(pref[a]); });
+    out += '<div class="kv" style="margin-top:10px">做下来最舒服的：';
+    out += keys.slice(0,3).map(function(k){ return "<b>" + esc(k) + "</b> " + pct(pref[k]) + "%"; }).join(" · ");
+    out += "</div>";
+  }
+  return out + "</section>";
+}
+
+/* ============================================================ 体征 */
+function vitalsCard(snap){
+  var needs = snap.needs || {};
+  var out = '<section class="card"><span class="tape t-blue"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--blue)"></span>体征</div>' +
+    '<div class="card-sub">标红的是该注意了</div></div><div class="vitals">';
+  NEEDS.forEach(function(row){
+    var key = row[0], label = row[1], scaled = row[2];
+    var raw = num(needs[key], 0);
+    var shown = scaled ? Math.round(clamp01(raw) * 100) : money(raw);
+    var small = scaled ? shown : "元";
+    var ratio = scaled ? clamp01(raw) : clamp01(raw / 1000);
+    var warn = scaled && ((key === "fatigue" || key === "stress" || key === "sleep_debt") && raw >= 0.7);
+    out += '<div class="vital' + (warn ? " warn" : "") + '">' +
+      '<div class="k"><span>' + label + "</span><span>" + small + "</span></div>" +
+      '<div class="v">' + shown + "</div>" +
+      '<div class="l"><i style="width:' + (ratio * 100).toFixed(1) + "%;background:" +
+        (warn ? "var(--red)" : NEED_COLOR[key]) + '"></i></div></div>';
+  });
+  return out + "</div></section>";
+}
+
+/* ============================================================ 今天发生的事 */
+function evRow(e){
+  var v = num(e.valence, 0);
+  var cls = v > 0.04 ? "up" : (v < -0.04 ? "down" : "");
+  var kind = String(e.kind || "");
+  return "<li>" +
+    '<span class="t">' + esc(clockText(e.at)) + "</span>" +
+    '<span class="d" style="background:' + dotColor(kind, v) + '"></span>' +
+    '<span class="x">' + esc(e.text || "") + '<span class="k">' + esc(kind) + "</span></span>" +
+    (cls ? '<span class="m ' + cls + '">情绪 ' + fmtSigned(v) + "</span>" : "") +
+    "</li>";
+}
+function dotColor(kind, v){
+  if(kind === "课堂" || kind === "学业") return "var(--orange)";
+  if(kind === "制度") return "var(--red)";
+  if(kind === "人际" || kind === "关系") return "var(--violet)";
+  if(kind === "身体") return "var(--blue)";
+  return v < -0.04 ? "var(--red)" : "var(--mint)";
+}
+function eventsCard(snap){
+  var rows = ((snap.today || {}).events) || [];
+  // 引擎给的是「入账顺序」，离线补算时它不等于时间顺序；这里按时刻倒着排
+  rows = rows.slice().sort(function(a, b){ return String(b.at || "").localeCompare(String(a.at || "")); });
+  var out = '<section class="card alt"><span class="tape t-violet"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--violet)"></span>今天发生的事</div>' +
+    '<div class="card-sub">按时间倒着写</div></div>';
+  if(!rows.length){ return out + '<div class="empty">今天还什么都没发生。</div></section>'; }
+  out += '<ul class="ev">';
+  rows.slice(0, 14).forEach(function(e){ out += evRow(e); });
+  return out + "</ul></section>";
+}
+
+/* ============================================================ 便签：她刚想跟你说 */
+function sayCard(snap){
+  var said = (((snap.ui || {}).intent) || {}).said || {};
+  var today = dayOf((snap.now || {}).at || "");
+  if(String(said.day || "") === today && said.last_text){
+    return '<section class="note"><span class="tape"></span>' +
+      '<div class="n-title">她刚想跟你说 ——</div>' +
+      "<p>「" + esc(said.last_text) + "」</p>" +
+      '<div class="n-foot">因为：' + esc(said.last_why || "想说说话") +
+      " · 今天第 " + num(said.count, 1) + " 次 · " + esc(clockText(said.last_at)) + "</div></section>";
+  }
+  return '<section class="note quiet"><span class="tape"></span>' +
+    '<div class="n-title">她还没开口</div>' +
+    '<p style="font-size:16px">今天还没主动找你说话。她话不多，有真想说的事才会开口。</p>' +
+    '<div class="n-foot">想让她多说话：把配置里的「值得一说的门槛」调低一点，或者把「两次开口至少隔多久」调短。</div></section>';
+}
+
+/* ============================================================ 课表 */
+function bandRows(days){
+  var bands = [], seen = {};
+  (days || []).slice(0, 5).forEach(function(day){
+    (day.slots || []).forEach(function(s){
+      if(s.kind !== "class" && s.kind !== "study") return;
+      var key = String(s.name || "");
+      if(!key || seen[key]) return;
+      seen[key] = true;
+      bands.push({name: key, start: s.start, end: s.end});
+    });
+  });
+  return bands;
+}
+function cellFor(day, band, todayISO, examDays){
+  var home = !!day.home;
+  var hit = null;
+  (day.slots || []).forEach(function(s){ if(String(s.name || "") === band.name) hit = s; });
+  var isToday = String(day.date || "") === todayISO;
+  var isExam = (examDays || []).indexOf(String(day.date || "")) >= 0;
+  if(!hit){
+    return '<div class="cell' + (home ? " home" : "") + (isToday ? " today" : "") + '">' +
+      (home ? "在家" : "—") + "</div>";
+  }
+  var text = hit.subject || (hit.kind === "study" ? "自习" : "—");
+  var cls = "cell" + (isToday ? " today" : "") + (isExam ? " exam" : "") + (isHot(text) ? " hot" : "");
+  return '<div class="' + cls + '">' + esc(text) + "</div>";
+}
+function isHot(subject){ return ["数学","英语","语文","物理","化学"].indexOf(String(subject)) >= 0; }
+function weekTableHTML(week, todayISO, compact){
+  var all = (week && week.days) || [];
+  if(!all.length) return '<div class="empty">课表还没排出来。</div>';
+  // 窄栏里放不下七天：只画周一到周五，周末用一行「在家」收掉
+  var days = compact ? all.slice(0, 5) : all;
+  var bands = bandRows(days);
+  var examDays = week.exam_days || [];
+  var out = '<table class="tt"><thead><tr><th></th>';
+  days.forEach(function(d){
+    var isToday = String(d.date || "") === todayISO;
+    out += '<th class="' + (isToday ? "today" : "") + '">' + esc(String(d.label || "").replace("周", "")) + "</th>";
+  });
+  out += "</tr></thead><tbody>";
+  bands.forEach(function(band){
+    out += "<tr><td>" + esc(band.name) + "</td>";
+    days.forEach(function(d){ out += "<td>" + cellFor(d, band, todayISO, examDays) + "</td>"; });
+    out += "</tr>";
+  });
+  out += "<tr><td>周末</td>";
+  if(compact){
+    var weekendHome = all.slice(5).some(function(d){ return d.home; });
+    out += '<td colspan="' + days.length + '"><div class="cell' + (weekendHome ? " home" : "") + '">' +
+      (weekendHome ? "周六 · 周日 在家" : "照常上课") + "</div></td>";
+  } else {
+    days.forEach(function(d){
+      var isToday = String(d.date || "") === todayISO;
+      out += '<td><div class="cell' + (d.home ? " home" : "") + (isToday ? " today" : "") + '">' +
+        (d.home ? "在家" : "—") + "</div></td>";
+    });
+  }
+  out += "</tr>";
+  return out + "</tbody></table>";
+}
+function miniWeekCard(snap){
+  var week = VIEW.week || snap.week || {};
+  var todayISO = dayOf((snap.now || {}).at || "");
+  return '<section class="card"><span class="tape t-pink"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--violet)"></span>这周课表</div>' +
+    '<div class="card-sub">第 ' + num(week.week_no || VIEW.weekNo, 1) + " 周</div></div>" +
+    weekTableHTML(week, todayISO, true) +
+    '<div class="week-nav"><button class="btn ghost" type="button" data-act="tab" data-tab="week">看整周 →</button></div>' +
+    "</section>";
+}
+
+/* ============================================================ 关系 */
+function relRow(p, withAction){
+  var name = String(p.name || "");
+  var avatar = name.slice(0, 1) || "人";
+  var state = ["平和","别扭","冷战","摊牌"][num(p.conflict_level, 0)] || "平和";
+  return '<div class="rel">' +
+    '<div class="av">' + esc(avatar) + "</div>" +
+    "<div><div class=\"nm\">" + esc(name) + '</div><div class="rl">' + esc(p.role || "") + " · " + state +
+    (p.trait ? " · " + esc(p.trait) : "") + "</div></div>" +
+    '<div class="clos"><i style="width:' + pct(p.closeness) + '%"></i></div>' +
+    (withAction ? '<div class="act"><button class="btn" type="button" data-act="reconcile" data-npc="' + esc(p.id) + '">去说句话</button></div>' : "") +
+    "</div>";
+}
+function peopleMiniCard(snap){
+  var people = (snap.people || []).slice().sort(function(a,b){ return num(b.closeness) - num(a.closeness); });
+  var out = '<section class="card alt"><span class="tape t-mint"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--mint)"></span>关系</div>' +
+    '<div class="card-sub">亲近度</div></div>';
+  if(!people.length) return out + '<div class="empty">还没有人。</div></section>';
+  people.slice(0, 5).forEach(function(p){ out += relRow(p, false); });
+  return out + "</section>";
+}
+function recallCard(snap){
+  var r = snap.recall;
+  return '<section class="card"><span class="tape t-blue"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--blue)"></span>她会想起</div></div>' +
+    (r && r.text ? '<div class="recall">' + esc(r.text) + "</div>"
+                 : '<div class="empty">还没有能想起来的事。</div>') + "</section>";
+}
+function notebookCard(snap){
+  var nb = (snap.ui || {}).notebook || {};
+  var diary = nb.diary, quote = nb.quote || {};
+  var out = '<section class="card alt"><span class="tape t-blue"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--blue)"></span>校园手记</div>' +
+    '<div class="card-sub">已解锁 ' + num(nb.seen, 0) + " / " + num(nb.total, 40) + "</div></div>";
+  if(diary && diary.text){
+    out += '<div class="mem"><div class="mh"><b>' + esc(diary.title || "") + "</b><span>" + esc(diary.day || "") + "</span></div>" +
+      '<div class="mt">' + esc(diary.text || "") + "</div></div>";
+  } else {
+    out += '<div class="empty">今天自由时间里会翻开一页。</div>';
+  }
+  if(quote && quote.text){
+    out += '<div class="recall">「' + esc(quote.text) + "」</div>";
+  }
+  return out + "</section>";
+}
+
+/* ============================================================ 今日页 */
+function panelToday(snap){
+  var left = nowCard(snap) + intentCard(snap) + vitalsCard(snap) + eventsCard(snap);
+  var side = sayCard(snap) + miniWeekCard(snap) + notebookCard(snap) + peopleMiniCard(snap) + recallCard(snap);
+  return '<div class="cols"><div class="col">' + left + '</div><div class="col side">' + side + "</div></div>";
+}
+
+/* ============================================================ 课表页 */
+function panelWeek(snap){
+  var week = VIEW.week || snap.week || {};
+  var todayISO = dayOf((snap.now || {}).at || "");
+  var no = num(week.week_no || VIEW.weekNo, 1);
+  var total = num(week.total_weeks || VIEW.weekTotal, 20);
+  var out = '<section class="card"><span class="tape t-pink"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--violet)"></span>第 ' + no + " 周课表</div>" +
+    '<div class="card-sub">共 ' + total + " 周 · 标红的是考试日</div></div>" +
+    '<div class="week-nav">' +
+      '<button class="btn" type="button" data-act="week" data-no="' + (no - 1) + '"' + (no <= 1 ? " disabled" : "") + ">← 上一周</button>" +
+      '<button class="btn" type="button" data-act="week" data-no="' + (no + 1) + '"' + (no >= total ? " disabled" : "") + ">下一周 →</button>" +
+    "</div>" +
+    weekTableHTML(week, todayISO, false) + "</section>";
+
+  var days = week.days || [];
+  out += '<section class="card alt"><span class="tape t-blue"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--blue)"></span>这一周每天怎么过</div>' +
+    '<div class="card-sub">周末没有课，时间都归她自己</div></div>';
+  days.forEach(function(d){
+    out += '<div class="mem"><div class="mh"><b>' + esc(d.label) + "</b><span>" + esc(d.date) + "</span>" +
+      '<span>' + (d.home ? "在家的一天" : "上课") + "</span></div>" +
+      '<div class="mt">' + (d.slots || []).map(function(s){
+        return esc(hhmm(s.start)) + " " + esc(s.subject || s.name);
+      }).join(" · ") + "</div></div>";
+  });
+  return out + "</section>";
+}
+
+/* ============================================================ 名次页 */
+function chartSVG(exams){
+  if(!exams.length) return '<div class="empty">还没有考试。</div>';
+  var W = 620, H = 190, L = 34, R = 34, T = 14, B = 26;
+  var pw = W - L - R, ph = H - T - B;
+  var totals = exams.map(function(e){ return num(e.total, 0); });
+  var ranks = exams.map(function(e){ return num(e.rank, 0); });
+  var t0 = Math.min.apply(null, totals) - 10, t1 = Math.max.apply(null, totals) + 10;
+  var r0 = Math.max(1, Math.min.apply(null, ranks) - 2), r1 = Math.max.apply(null, ranks) + 2;
+  function X(k){ return exams.length === 1 ? L + pw / 2 : L + pw * k / (exams.length - 1); }
+  function YT(v){ return T + ph * (1 - (v - t0) / Math.max(1, t1 - t0)); }
+  function YR(v){ return T + ph * ((v - r0) / Math.max(1, r1 - r0)); }
+  var pathT = "", pathR = "";
+  exams.forEach(function(e, k){
+    pathT += (k ? "L" : "M") + X(k).toFixed(1) + " " + YT(num(e.total,0)).toFixed(1) + " ";
+    pathR += (k ? "L" : "M") + X(k).toFixed(1) + " " + YR(num(e.rank,0)).toFixed(1) + " ";
+  });
+  var dots = "";
+  exams.forEach(function(e, k){
+    dots += '<circle cx="' + X(k).toFixed(1) + '" cy="' + YT(num(e.total,0)).toFixed(1) + '" r="3.5" fill="var(--orange)" stroke="var(--ink)" stroke-width="1.2"/>';
+    dots += '<circle cx="' + X(k).toFixed(1) + '" cy="' + YR(num(e.rank,0)).toFixed(1) + '" r="3.5" fill="var(--violet)" stroke="var(--ink)" stroke-width="1.2"/>';
+    dots += '<text x="' + X(k).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="var(--ink3)">' +
+      esc(String(e.name || "").slice(0, 6)) + "</text>";
+  });
+  return '<svg class="chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="总分与名次走势">' +
+    '<line x1="' + L + '" y1="' + (T + ph) + '" x2="' + (W - R) + '" y2="' + (T + ph) + '" stroke="var(--line)" stroke-width="1.4"/>' +
+    '<path d="' + pathT + '" fill="none" stroke="var(--orange)" stroke-width="2.4"/>' +
+    '<path d="' + pathR + '" fill="none" stroke="var(--violet)" stroke-width="2.4" stroke-dasharray="5 4"/>' +
+    dots + "</svg>" +
+    '<div class="legend"><span><i style="background:var(--orange)"></i>总分</span><span><i style="background:var(--violet)"></i>名次（越低越好）</span></div>';
+}
+function panelRank(snap){
+  var exams = (snap.exams || []).slice();
+  var rules = snap.rules || {};
+  var out = '<section class="card"><span class="tape t-violet"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--orange)"></span>名次</div>' +
+    '<div class="card-sub">最好 ' + num(rules.best_rank, 0) + " · 最近 " + num(rules.last_rank, 0) + "</div></div>" +
+    chartSVG(exams) + "</section>";
+  if(exams.length){
+    out += '<section class="card alt"><span class="tape t-blue"></span>' +
+      '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--blue)"></span>每次考试</div></div>' +
+      '<table class="tbl"><thead><tr><th>考试</th><th>总分</th><th>名次</th><th>进退</th></tr></thead><tbody>';
+    exams.slice().reverse().forEach(function(e){
+      var d = num(e.rank_delta, 0);
+      out += "<tr><td>" + esc(e.name || "考试") + "</td><td>" + num(e.total,0).toFixed(1) + "</td><td>" + num(e.rank,0) + "</td>" +
+        '<td class="' + (d > 0 ? "up" : (d < 0 ? "down" : "")) + '">' + (d > 0 ? "↑" + d : (d < 0 ? "↓" + Math.abs(d) : "—")) + "</td></tr>";
+    });
+    out += "</tbody></table></section>";
+  }
+  out += '<section class="card"><span class="tape t-mint"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--red)"></span>纪律</div></div>' +
+    '<div class="kv">迟到 <b>' + num(rules.late,0) + "</b> 次 · 缺勤 <b>" + num(rules.absent,0) +
+    "</b> 次 · 违纪 <b>" + num(rules.violation,0) + "</b> 次 · 被约谈 <b>" + num(rules.talks,0) + "</b> 次</div></section>";
+  return out;
+}
+
+/* ============================================================ 关系页 */
+function panelPeople(snap){
+  var people = (snap.people || []).slice().sort(function(a,b){ return num(b.closeness) - num(a.closeness); });
+  var family = ((snap.ui || {}).family) || {};
+  var familyCard = family.name ? '<section class="card alt"><span class="tape t-pink"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--pink)"></span>家里的画风</div>' +
+    '<div class="card-sub">' + esc(family.name) + "</div></div>" +
+    '<div class="recall">' + esc(family.desc || "") + "</div></section>" : "";
+  var out = '<section class="card"><span class="tape t-mint"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--mint)"></span>关系</div>' +
+    '<div class="card-sub">点「去说句话」，她会主动找对方缓和关系，不一定每次都顺利</div></div>';
+  if(!people.length) return out + '<div class="empty">还没有人。</div></section>' + familyCard;
+  people.forEach(function(p){ out += relRow(p, true); });
+  return out + "</section>" + familyCard;
+}
+
+/* ============================================================ 回忆页 */
+function panelMemory(snap){
+  var rows = (snap.memories || []).slice().reverse();
+  var terms = ((snap.ui || {}).memory_terms) || {};
+  var out = notebookCard(snap) + '<section class="card"><span class="tape t-blue"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--blue)"></span>回忆</div>' +
+    '<div class="card-sub">最近 ' + rows.length + " 条</div></div>";
+  if(!rows.length) return out + '<div class="empty">还没有回忆。</div></section>';
+  var lastTerm = "";
+  rows.forEach(function(m){
+    var term = terms[dayOf(m.at)] || "";
+    if(term && term !== lastTerm){ lastTerm = term; out += '<div class="term">' + esc(term) + "</div>"; }
+    out += '<div class="mem"><div class="mh"><span>' + esc(dayOf(m.at) + " " + clockText(m.at)) + "</span>" +
+      "<span>" + esc(m.kind || "") + "</span>" +
+      (num(m.valence,0) ? '<span class="' + (num(m.valence,0) > 0 ? "up" : "down") + '">情绪 ' + fmtSigned(m.valence) + "</span>" : "") +
+      "</div><div class=\"mt\">" + esc(m.text || "") + "</div></div>";
+  });
+  return out + "</section>";
+}
+
+/* ============================================================ 工具 */
+function toolsCard(snap){
+  var actions = snap.actions || [];
+  var meta = snap.meta || {}, llm = snap.llm || {}, ui = snap.ui || {};
+  var out = '<section class="card alt"><span class="tape"></span>' +
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--yellow)"></span>动手改一改</div>' +
+    '<div class="card-sub">手动推进和干预</div></div>' +
+    '<div class="tools">' +
+    '<div class="row"><span class="lbl">推进</span>' +
+      '<button class="btn" type="button" id="refreshBtn" data-act="refresh" data-mode="tick"' + (VIEW.busy ? " disabled" : "") + ">推进到此刻</button>" +
+      '<button class="btn ghost" type="button" data-act="refresh" data-mode="settle">只结算当前时段</button></div>';
+  if(actions.length){
+    out += '<div class="row"><span class="lbl">干预</span>';
+    actions.forEach(function(a){
+      out += '<button class="btn" type="button" data-act="intervene" data-kind="' + esc(a.id) + '" title="' + esc(a.cost || "") + '">' +
+        esc(a.label) + "</button>";
+    });
+    out += "</div>";
+  }
+  out += '<div class="row"><span class="lbl">世界</span>' +
+    '<button class="btn danger" type="button" data-act="reset">' + (VIEW.resetArmed ? "再点一次：真的重开" : "重开一局") + "</button>" +
+    '<span class="kv">旧存档会进 archive/，不会丢</span></div>';
+  out += '<div class="row"><span class="lbl">状态</span><span class="kv">种子 <b>' + num(meta.seed,0) + "</b> · 模型今日 <b>" +
+    num(llm.used_today,0) + "</b> / " + num(llm.limit,0) + " · 上次推进 <b>" + esc(String(meta.last_tick || "").replace("T"," ")) + "</b></span></div>";
+  var errors = ui.errors || [];
+  if(errors.length){
+    out += '<div class="diag">' + esc(errors.join("\n")) + "</div>";
+  }
+  return out + "</div></section>";
+}
+
+/* ============================================================ 渲染 */
+function render(){
+  var snap = VIEW.snap;
+  var tabs = $("tabs");
+  tabs.innerHTML = tabsHTML();
+  if(!snap){
+    $("view").innerHTML = '<div class="card"><div class="empty">正在翻开本子……</div></div>';
+    return;
+  }
+  if(snap.error){
+    $("meta").textContent = "本子没翻开";
+    $("view").innerHTML = '<div class="card"><span class="tape t-pink"></span>' +
+      '<div class="card-head"><div class="card-title">没读到世界</div></div>' +
+      '<div class="empty">' + esc(snap.error) + "</div>" +
+      '<div class="tools"><div class="row"><button class="btn" type="button" data-act="reload">再试一次</button></div></div></div>';
+    $("tags").innerHTML = "";
+    $("foot").textContent = "";
+    return;
+  }
+  $("meta").textContent = metaText(snap);
+  $("tags").innerHTML = tagsHTML(snap);
+  var body = "";
+  if(VIEW.tab === "today") body = panelToday(snap) + toolsCard(snap);
+  else if(VIEW.tab === "week") body = panelWeek(snap);
+  else if(VIEW.tab === "rank") body = panelRank(snap);
+  else if(VIEW.tab === "people") body = panelPeople(snap);
+  else body = panelMemory(snap);
+  $("view").innerHTML = body;
+  $("foot").textContent = "本地运行 · " + esc(((snap.ui || {}).generated_at) || "");
+}
+
+/* ============================================================ 事件 */
+document.addEventListener("click", function(ev){
+  var t = ev.target.closest ? ev.target.closest("[data-act]") : null;
+  if(!t) return;
+  var act = t.getAttribute("data-act");
+  if(act === "tab"){ VIEW.tab = t.getAttribute("data-tab") || "today"; render(); return; }
+  if(act === "reload"){ load(false); return; }
+  if(act === "refresh"){ act2("refresh", {mode: t.getAttribute("data-mode") || "tick"}, "推进完了"); return; }
+  if(act === "intervene"){ act2("intervene", {kind: t.getAttribute("data-kind") || ""}, "已经记下了"); return; }
+  if(act === "week"){ var no = num(t.getAttribute("data-no"), 1); if(no >= 1) loadWeek(no); return; }
+  if(act === "reconcile"){ act2("reconcile", {npc_id: t.getAttribute("data-npc") || ""}, "她说完了"); return; }
+  if(act === "reset"){
+    if(!VIEW.resetArmed){ VIEW.resetArmed = true; render(); setTimeout(function(){ VIEW.resetArmed = false; render(); }, 4000); return; }
+    VIEW.resetArmed = false;
+    act2("reset", {seed: 0}, "重开了一局");
+    return;
+  }
+});
+function act2(name, args, okText){
+  var b = bridge();
+  if(!b || VIEW.busy) return;
+  setBusy(true);
+  b.action(name, args).then(function(out){
+    setBusy(false);
+    if(!out || out.ok === false || out.error){ toast((out && (out.error || out.reason)) || "没做成"); return; }
+    if(out.snapshot) applySnapshot(out.snapshot);
+    if(out.text) toast(out.text);
+    else if(okText) toast(okText);
+  }, function(err){ setBusy(false); toast("没做成：" + msg(err)); });
+}
+
+/* ============================================================ 起 */
+waitBridge(function(){
+  load(false);
+  setInterval(function(){ if(!VIEW.busy) load(true); }, 60000);
+});
+window.addEventListener("maibot:context", function(){ render(); });
+</script>
+</body>
+</html>

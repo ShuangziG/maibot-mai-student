@@ -1,0 +1,59 @@
+{
+  "schema_version": 2,
+  "required_capabilities": ["custom_pages"],
+  "workspace_title": "她的高中",
+  "pages": [
+    {
+      "id": "overview",
+      "title": "她的高中",
+      "description": "看看她今天过得怎么样：课表、考试名次、身边的人，还有她记下的回忆",
+      "icon": "chart",
+      "mode": "custom",
+      "entry": "webui/overview.html",
+      "layout": "document",
+      "queries": {
+        "snapshot": {
+          "api": "ui_snapshot",
+          "version": "1"
+        },
+        "week": {
+          "api": "ui_week",
+          "version": "1",
+          "parameters": {
+            "week_no": { "type": "integer", "required": true }
+          }
+        }
+      },
+      "actions": {
+        "refresh": {
+          "api": "ui_refresh",
+          "version": "1",
+          "parameters": {
+            "mode": { "type": "string", "required": false, "max_length": 16 }
+          }
+        },
+        "intervene": {
+          "api": "ui_intervene",
+          "version": "1",
+          "parameters": {
+            "kind": { "type": "string", "required": true, "max_length": 24 }
+          }
+        },
+        "reset": {
+          "api": "ui_reset",
+          "version": "1",
+          "parameters": {
+            "seed": { "type": "integer", "required": false }
+          }
+        },
+        "reconcile": {
+          "api": "ui_reconcile",
+          "version": "1",
+          "parameters": {
+            "npc_id": { "type": "string", "required": true, "max_length": 64 }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,356 @@
+# -*- coding: utf-8 -*-
+"""校历：学期推进、教学日、节假日、考试安排。
+
+三条原则：
+
+1. **校历规则是数据**：节假日、考试节奏都写在下面的表里（_FIXED_HOLIDAYS /
+   _VACATIONS / _EXAM_PLAN），改校历改表，不要在函数里加 if。
+2. **日期是推出来的，不是存下来的**：给定一个日期，学期起点必然可由
+   semester_start_for() 算出；给定学期起点 + 第几天，日期也必然算得出。
+   存档里只存 career（学期/周次/第几天），不存一堆派生日期。
+3. **难度档只影响「上不上周六」**：其余（节假日、考试周）三档一致。
+
+合同签名（不许改）：
+    is_school_day(d, cfg) -> bool
+    stage_of(d, state) -> str
+    next_exam(state) -> date | None
+    advance_day(state) -> list[str]
+    semester_start_for(d) -> date
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from typing import Any, Dict, List, Optional, Tuple
+
+from . import clock
+from .models import (
+    DIFFICULTY_EASY,
+    DIFFICULTY_HARD,
+    DIFFICULTY_NORMAL,
+    GRADE_LABEL,
+    TERM_LABEL,
+    Career,
+    WorldState,
+)
+
+#: 每学期周数、总学期数（高一上 … 高三下）
+SEMESTER_WEEKS = 20
+TOTAL_TERMS = 6
+
+#: 固定的公历节假日（农历节日不推定，避免每年都要改表）
+_FIXED_HOLIDAYS: Tuple[Dict[str, object], ...] = (
+    {"name": "元旦", "month": 1, "day": 1, "days": 3},
+    {"name": "清明", "month": 4, "day": 4, "days": 3},
+    {"name": "劳动节", "month": 5, "day": 1, "days": 5},
+    {"name": "国庆", "month": 10, "day": 1, "days": 7},
+)
+
+#: 长假（寒暑假）；学期之外的日期本来就判非教学日，这里给的是「叫得出名字」的区间
+_VACATIONS: Tuple[Dict[str, object], ...] = (
+    {"name": "寒假", "month": 1, "day": 25, "days": 35},
+    {"name": "暑假", "month": 7, "day": 10, "days": 50},
+)
+
+#: 一学期六次大考：每月一次月考 + 期中 + 期末
+#: week 从 1 起；weekday 1=周一 … 7=周日；span 跨几天
+_EXAM_PLAN: Tuple[Dict[str, object], ...] = (
+    {"week": 3, "weekday": 4, "span": 1, "name": "第一次月考"},
+    {"week": 7, "weekday": 4, "span": 1, "name": "第二次月考"},
+    {"week": 10, "weekday": 3, "span": 2, "name": "期中考试"},
+    {"week": 14, "weekday": 4, "span": 1, "name": "第三次月考"},
+    {"week": 17, "weekday": 4, "span": 1, "name": "第四次月考"},
+    {"week": 19, "weekday": 3, "span": 2, "name": "期末考试"},
+)
+
+#: 难度档的压力基底（设计文档第二节：简单 -0.15 / 普通 0 / 困难 +0.15）
+DIFFICULTY_PRESSURE: Dict[str, float] = {
+    DIFFICULTY_EASY: -0.15,
+    DIFFICULTY_NORMAL: 0.0,
+    DIFFICULTY_HARD: 0.15,
+}
+
+STAGE_TEACHING = "teaching"
+STAGE_WEEKEND = "weekend"
+STAGE_HOLIDAY = "holiday"
+STAGE_EXAM = "exam"
+
+
+# ---------------------------------------------------------------- 配置读取
+
+def _cfg_get(cfg: Any, key: str, default: Any = None) -> Any:
+    """配置读取：dict / 对象 / None 都能吃，脏值不抛异常。"""
+    if cfg is None:
+        return default
+    if isinstance(cfg, dict):
+        return cfg.get(key, default)
+    return getattr(cfg, key, default)
+
+
+def difficulty_of(cfg: Any, default: str = DIFFICULTY_NORMAL) -> str:
+    """从配置对象取难度档；也容忍直接传 WorldState。"""
+    raw = _cfg_get(cfg, "difficulty", None)
+    if raw is None and hasattr(cfg, "meta"):
+        raw = getattr(getattr(cfg, "meta"), "difficulty", None)
+    return clock.normalize_difficulty(raw if raw is not None else default)
+
+
+# ---------------------------------------------------------------- 日期工具
+
+def _first_weekday_on_or_after(d: date, weekday: int) -> date:
+    return d + timedelta(days=(weekday - d.weekday()) % 7)
+
+
+def autumn_start(year: int) -> date:
+    """秋季学期开学：9 月的第一个周一。"""
+    return _first_weekday_on_or_after(date(int(year), 9, 1), 0)
+
+
+def spring_start(year: int) -> date:
+    """春季学期开学：3 月的第一个周一。"""
+    return _first_weekday_on_or_after(date(int(year), 3, 1), 0)
+
+
+def semester_start_for(d: date) -> date:
+    """该日期所属学期的第一个周一（合同签名）。
+
+    9 月及以后算当年秋季，1-2 月算上一年秋季，3-8 月算当年春季。
+    暑假/寒假尾巴会落在「所属学期起点 + 20 周」之外，is_school_day 会把它判成非教学日。
+    """
+    if not isinstance(d, date):
+        raise TypeError("semester_start_for 需要 date")
+    if d.month >= 9:
+        return autumn_start(d.year)
+    if d.month <= 2:
+        return autumn_start(d.year - 1)
+    return spring_start(d.year)
+
+
+def next_semester_start(start: date) -> date:
+    """本学期结束后的下一个学期起点（秋季 -> 次年春季；春季 -> 当年秋季）。"""
+    if start.month >= 9:
+        return spring_start(start.year + 1)
+    return autumn_start(start.year)
+
+
+def week_of(d: date, start: Optional[date] = None) -> int:
+    """这个日期是学期第几周（第 1 周起；学期之前的算 1）。"""
+    base = start or semester_start_for(d)
+    return max(1, (d - base).days // 7 + 1)
+
+
+def _parse_iso(text: str) -> Optional[date]:
+    try:
+        return datetime.strptime(str(text)[:10], "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        return None
+
+
+# ---------------------------------------------------------------- 节假日
+
+def holiday_name(d: date) -> Optional[str]:
+    """这一天是什么假；不放假返回 None。"""
+    for item in tuple(_FIXED_HOLIDAYS) + tuple(_VACATIONS):
+        for year in (d.year - 1, d.year):
+            try:
+                begin = date(year, int(item["month"]), int(item["day"]))
+            except ValueError:
+                continue
+            if begin <= d < begin + timedelta(days=int(item["days"])):
+                return str(item["name"])
+    return None
+
+
+def outside_semester(d: date) -> bool:
+    """是否在学期区间之外（开学前 / 20 周之后）。"""
+    start = semester_start_for(d)
+    if d < start:
+        return True
+    return (d - start).days >= SEMESTER_WEEKS * 7
+
+
+# ---------------------------------------------------------------- 教学日
+
+def is_school_day(d: date, cfg: Any = None) -> bool:
+    """是不是教学日（合同签名）。
+
+    规则顺序：节假日 -> 学期区间 -> 周末/周六补课。
+    难度档只影响周六：困难档周六要上课（补课）。
+    """
+    if holiday_name(d):
+        return False
+    if outside_semester(d):
+        return False
+    wd = d.weekday()
+    if wd <= 4:
+        return True
+    if wd == 5:
+        return difficulty_of(cfg) == DIFFICULTY_HARD
+    return False
+
+
+def saturday_makeup(d: date, cfg: Any = None) -> bool:
+    """周六补课（只有困难档有）。"""
+    return d.weekday() == 5 and is_school_day(d, cfg) and difficulty_of(cfg) == DIFFICULTY_HARD
+
+
+def day_plan_kind(d: date, state: Any = None, cfg: Any = None) -> str:
+    """这一天用 clock 的哪张时段表。引擎逐格结算就靠它挑表。"""
+    source = cfg if cfg is not None else state
+    diff = difficulty_of(source)
+    if d.weekday() == 6 and diff == DIFFICULTY_HARD and not holiday_name(d):
+        # 困难档周日晚返校：白天不上课，晚上回学校上两节晚自习
+        return clock.PLAN_WEEKEND_RETURN
+    if not is_school_day(d, source):
+        return clock.PLAN_WEEKEND
+    return clock.PLAN_TEACHING
+
+
+# ---------------------------------------------------------------- 考试
+
+def _career_start(state: WorldState) -> Optional[date]:
+    career = getattr(state, "career", None)
+    if career is None:
+        return None
+    return _parse_iso(getattr(career, "semester_start", "") or "")
+
+
+def exam_dates(
+    state: WorldState, semester_start: Optional[date] = None
+) -> List[Tuple[date, str]]:
+    """本学期全部考试日期（含跨天的第二天），按日期排序。"""
+    start = semester_start or _career_start(state) or semester_start_for(date.today())
+    out: List[Tuple[date, str]] = []
+    for item in _EXAM_PLAN:
+        week = int(item["week"])
+        weekday = int(item["weekday"])
+        span = int(item.get("span", 1) or 1)
+        base = start + timedelta(days=(week - 1) * 7 + (weekday - 1))
+        for k in range(span):
+            out.append((base + timedelta(days=k), str(item["name"])))
+    return sorted(out, key=lambda x: x[0])
+
+
+def is_exam_day(d: date, state: WorldState) -> bool:
+    return any(day == d for day, _ in exam_dates(state))
+
+
+def exam_name(d: date, state: WorldState) -> Optional[str]:
+    for day, name in exam_dates(state):
+        if day == d:
+            return name
+    return None
+
+
+def next_exam(state: WorldState, today: Optional[date] = None) -> Optional[date]:
+    """下一次考试的日期（合同签名）。今天是考试日则返回今天。"""
+    ref = today or date.today()
+    upcoming = [day for day, _ in exam_dates(state) if day >= ref]
+    return upcoming[0] if upcoming else None
+
+
+def days_until_exam(state: WorldState, today: Optional[date] = None) -> Optional[int]:
+    """距下一次考试还有几天；没有考试返回 None。"""
+    ref = today or date.today()
+    nxt = next_exam(state, ref)
+    return None if nxt is None else (nxt - ref).days
+
+
+def exam_days_in_week(state: WorldState, week_no: Optional[int] = None) -> List[str]:
+    """本周的考试日期（ISO 字符串），给 WebUI 在课表上标红用。"""
+    start = _career_start(state) or semester_start_for(date.today())
+    week = int(week_no or getattr(getattr(state, "career", None), "week_no", 1) or 1)
+    begin = start + timedelta(days=(week - 1) * 7)
+    end = begin + timedelta(days=7)
+    return [d.isoformat() for d, _ in exam_dates(state) if begin <= d < end]
+
+
+# ---------------------------------------------------------------- 阶段
+
+def stage_of(d: date, state: WorldState) -> str:
+    """'exam' | 'holiday' | 'weekend' | 'teaching'（合同签名）。"""
+    if is_exam_day(d, state):
+        return STAGE_EXAM
+    if holiday_name(d):
+        return STAGE_HOLIDAY
+    if not is_school_day(d, state):
+        return STAGE_HOLIDAY if outside_semester(d) else STAGE_WEEKEND
+    return STAGE_TEACHING
+
+
+# ---------------------------------------------------------------- 学期推进
+
+def career_date(state: WorldState) -> Optional[date]:
+    """career 指向的那一天（学期起点 + 第几天）。"""
+    start = _career_start(state)
+    if start is None:
+        return None
+    day_no = max(1, int(getattr(state.career, "day_no", 1) or 1))
+    return start + timedelta(days=day_no - 1)
+
+
+def semester_label(term: int) -> str:
+    """term 1..6 -> 高一上 / 高一下 / … / 高三下。"""
+    t = max(1, min(TOTAL_TERMS, int(term or 1)))
+    grade = (t + 1) // 2
+    half = 1 if t % 2 == 1 else 2
+    return "%s%s" % (GRADE_LABEL.get(grade, "高一"), TERM_LABEL.get(half, "上"))
+
+
+def advance_day(state: WorldState) -> List[str]:
+    """推进一个自然日，返回今日的制度性提示（空列表＝无事）。
+
+    只动 state.career：学期切换、周次、第几天。不碰 needs、不产事件——
+    那些属于引擎与仿真层。
+    """
+    notes: List[str] = []
+    career: Career = state.career
+    start = _career_start(state) or semester_start_for(date.today())
+    career.semester_start = start.isoformat()
+
+    current = start + timedelta(days=max(0, int(career.day_no or 1) - 1))
+    nxt = current + timedelta(days=1)
+    career.day_no = int(career.day_no or 1) + 1
+    week = (nxt - start).days // 7 + 1
+
+    if week > int(career.total_weeks or SEMESTER_WEEKS):
+        if int(career.term or 1) >= TOTAL_TERMS:
+            # 高三下读完：停在最后一个学期，不再滚动
+            career.week_no = int(career.total_weeks or SEMESTER_WEEKS)
+            career.semester_start = start.isoformat()
+            if "高中三年结束了" not in notes:
+                notes.append("高中三年结束了")
+            return notes
+        old_label = semester_label(career.term)
+        start = next_semester_start(start)
+        career.term = min(TOTAL_TERMS, int(career.term or 1) + 1)
+        career.grade = (career.term + 1) // 2
+        career.semester_start = start.isoformat()
+        career.week_no = 1
+        career.day_no = 1
+        notes.append("%s 结束了，进入%s" % (old_label, semester_label(career.term)))
+        return notes
+
+    if week != int(career.week_no or 1):
+        notes.append("进入第 %d 周" % week)
+    career.week_no = max(1, week)
+
+    name = exam_name(nxt, state)
+    if name:
+        notes.append("今天有%s" % name)
+    holiday = holiday_name(nxt)
+    if holiday:
+        notes.append("放假了：%s" % holiday)
+    if saturday_makeup(nxt, state):
+        notes.append("周六补课")
+    return notes
+
+
+__all__ = [
+    "SEMESTER_WEEKS", "TOTAL_TERMS", "DIFFICULTY_PRESSURE", "STAGE_TEACHING", "STAGE_WEEKEND",
+    "STAGE_HOLIDAY", "STAGE_EXAM", "difficulty_of", "autumn_start",
+    "spring_start", "semester_start_for", "next_semester_start", "week_of",
+    "holiday_name", "outside_semester", "is_school_day", "saturday_makeup",
+    "day_plan_kind", "exam_dates", "is_exam_day", "exam_name", "next_exam",
+    "days_until_exam", "exam_days_in_week", "stage_of", "career_date",
+    "semester_label", "advance_day",
+]
