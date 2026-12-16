@@ -11,7 +11,7 @@ from typing import Literal
 
 from maibot_sdk import Field, PluginConfigBase
 
-CONFIG_VERSION = "0.5.0"
+CONFIG_VERSION = "0.7.0"
 
 
 def setting(label: str, **kwargs):
@@ -288,6 +288,14 @@ class VoiceSection(PluginConfigBase):
         ge=0,
         le=40,
         description="和「麦生活」的额度互不影响，这里只管本插件。",
+    )
+    adaptive_rhythm: bool = setting(
+        "按你的活跃时段安排主动发言",
+        default=True,
+        description="开启后只从配置对象的真实私聊学习分时活跃度（只记时间，不记内容）。"
+                    "上学日和周末分开统计最近 28 天，越接近对方平常刷手机的时间越容易尝试开口；"
+                    "刚开始会按学生课表先验，少聊几句不会立刻带偏。关闭后恢复全时段同样的尝试机会，"
+                    "原有每日上限、上课免打扰和最短间隔始终生效。",
     )
     start_hour: int = setting("开始时段", default=7, ge=0, le=23, description="早于这个点不说话。")
     end_hour: int = setting("结束时段", default=22, ge=0, le=23, description="晚于这个点不说话。")

@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import random
 from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -32,19 +33,26 @@ from .interfaces import trend
 from .interfaces.body_bridge import BodyBridge, NullBridge
 from .interfaces.life_api import LifeAPI
 from .interfaces.webui import WebUI
+from .voice import activity as voice_activity
 from .voice import targets as voice_targets
 
 log = logging.getLogger(__name__)
 
 BODY_PLUGIN_ID = "maibot-body-emulator"
 
+# 只在插件自己的 replyer before_request → after_response → before_post_process
+# 之间传递，用来确认这条回复属于当前这次插件主动发言。
+_PROACTIVE_REPLY_FLAG = "_mai_student_proactive_task"
+PENDING_TTL_SECONDS = 600.0
+
 
 class _TrendEcho:
-    """回复出来后补记账用的轻冲动替身（只带 fact/why 两个字段）。"""
+    """回复出来后补记账用的轻冲动替身（只带记账需要的字段）。"""
 
-    def __init__(self, fact: str, why: str) -> None:
+    def __init__(self, fact: str, why: str, kind: str = "") -> None:
         self.fact = fact
         self.why = why
+        self.kind = kind
 
 
 class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
@@ -70,6 +78,9 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         self._last_save_day: str = ""
         # 主动说话走 planner 触发后，「她说了没有」要等回复出来才算数
         self._pending_trend: Optional[Dict[str, Any]] = None
+        # 主动开口的尝试冷却与用户活跃度的落盘节流（只活在运行时）
+        self._last_attempt_at: float = 0.0
+        self._activity_saved_at: float = 0.0
         # 现状注入的节流与流白名单缓存
         self._hint_last: Dict[str, float] = {}
         # 注意：这里不能叫 _hint_streams，否则会遮蔽同名方法 _hint_streams()
@@ -161,6 +172,9 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         self.world.on_link_change = self._write_link_status
         self.world.ensure_roster()
         self.last_tick_result = None
+        self._pending_trend = None
+        self._last_attempt_at = 0.0
+        self._activity_saved_at = 0.0
         self._save()
         self._write_link_status()
         log.info("世界已重建：旧种子 %s → 新种子 %s（旧档在 archive/）",
@@ -398,6 +412,8 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             return
         if blocked:
             return
+        if not self._attempt_ready(now, cfg):
+            return
 
         threshold = float(getattr(cfg, "share_threshold", 0.55) or 0.55)
         try:
@@ -415,10 +431,27 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
 
         impulse = impulses[0]
 
+        # 是否开口的时机抽样：越接近对方平常活跃的小时，越可能尝试。
+        # 先过原有硬门槛；抽样只决定「这一分钟要不要试着开口」，不扣额度。
+        if bool(getattr(cfg, "adaptive_rhythm", True)):
+            try:
+                try:
+                    tick_seconds = float(getattr(self.config.engine, "tick_seconds", 60) or 60)
+                except (AttributeError, TypeError, ValueError, OverflowError):
+                    tick_seconds = 60.0
+                chance = voice_activity.probability_for_interval(
+                    self.world.state, cfg, now, tick_seconds)
+                if chance <= 0.0 or random.random() >= chance:
+                    return
+            except Exception:  # noqa: BLE001 - 调度算错就保持安静，避免变成高频重试
+                log.debug("分时活跃度调度失败，本轮不尝试", exc_info=True)
+                return
+        self._last_attempt_at = now.timestamp()
+
         # 新路：递趋势给宿主 planner。她想说什么只作为现状提示，说不说、
         # 怎么说由 planner 判断。宿主没接这个通道时退回自己润色直发。
         if bool(getattr(cfg, "planner_trigger", True)):
-            if await self._trigger_planner_speech(targets, impulse):
+            if await self._trigger_planner_speech(targets, impulse, now):
                 return
 
         try:
@@ -444,8 +477,29 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             return
         self._note_said(text, impulse, now)
 
+    def _attempt_ready(self, now: datetime, cfg: Any) -> bool:
+        """尝试级冷却：planner 还没确认时不重复递；递了没说出来也等间隔再试。"""
+        pending = self._pending_trend
+        if isinstance(pending, dict):
+            try:
+                waiting = now.timestamp() - float(pending.get("at") or 0.0)
+            except (TypeError, ValueError, OverflowError):
+                waiting = 601.0
+            if waiting <= 600.0:
+                return False
+            self._pending_trend = None
+        gap = int(getattr(cfg, "min_gap_minutes", 45) or 0)
+        if gap > 0 and self._last_attempt_at > 0.0:
+            try:
+                since = (now.timestamp() - self._last_attempt_at) / 60.0
+            except (TypeError, ValueError, OverflowError):
+                since = 0.0
+            if since < gap:
+                return False
+        return True
+
     def _note_said(self, text: str, impulse: Any, now: datetime) -> None:
-        """记一次开口。text 可为空（planner 触发先占额度，回复出来再补文本）。"""
+        """记一次已经说出口的主动发言；只由发送成功或回复确认调用。"""
         try:
             from .core import intent as intent_mod
         except ImportError:  # pragma: no cover - 单测以插件目录为根
@@ -453,15 +507,19 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         intent_mod.record_said(self.world.state, text,
                                str(getattr(impulse, "why", "") or ""),
                                now.replace(microsecond=0).isoformat(), now.date())
+        if str(getattr(impulse, "kind", "") or "") == "wish":
+            intent_mod.complete_social_wish(self.world.state, now.date(), note="说过了")
         self._said_today += 1
         self._save()
 
-    async def _trigger_planner_speech(self, targets: List[str], impulse: Any) -> bool:
+    async def _trigger_planner_speech(self, targets: List[str], impulse: Any,
+                                      now: Optional[datetime] = None) -> bool:
         """把「她想说」递给宿主 planner（ctx.maisaka.proactive.trigger）。
 
         只递趋势不递结论：reason 是她的现状，不带任何「去聊×」的指令。
-        计数照记（额度与冷却生效）；文本账先空着，等回复真的出去由
-        replyer.after_response 钩子补上——触发不等于说出去了。
+        触发不等于说出口：这里只登记待确认的趋势，不扣每日额度。等回复生成并
+        进入发送阶段，由 reply.before_post_process 确认后记一次。尝试间隔由
+        _last_attempt_at 单独约束，planner 不接或还没回复时不会每个节拍重复递。
         """
         if not targets or self.world is None:
             return False
@@ -470,7 +528,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         if not callable(trigger):
             return False
         try:
-            await trigger(
+            result = await trigger(
                 stream_id=targets[0],
                 intent=str(getattr(impulse, "kind", "") or "share"),
                 reason=trend.trigger_reason(getattr(impulse, "why", ""),
@@ -479,15 +537,25 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         except Exception:  # noqa: BLE001 - 通道不在就退回老路径
             log.debug("proactive.trigger 没递出去，退回自己润色直发", exc_info=True)
             return False
-        now = datetime.now()
+        if isinstance(result, dict) and (result.get("success") is False
+                                         or result.get("queued") is False):
+            log.warning("proactive.trigger 没有排上轮次，退回自己润色直发：%s", result)
+            return False
+        attempted_at = now if now is not None else datetime.now()
+        stream_id = targets[0]
+        task_id = ""
+        if isinstance(result, dict):
+            stream_id = str(result.get("stream_id") or stream_id)
+            task_id = str(result.get("task_id") or "")
         self._pending_trend = {
-            "stream": targets[0],
+            "stream": stream_id,
+            "task_id": task_id,
+            "kind": str(getattr(impulse, "kind", "") or ""),
             "fact": str(getattr(impulse, "fact", "") or ""),
             "why": str(getattr(impulse, "why", "") or ""),
-            "at": now.timestamp(),
+            "at": attempted_at.timestamp(),
         }
-        self._note_said("", impulse, now)
-        log.info("趋势已递给 planner（%s）",
+        log.info("趋势已递给 planner，等待回复确认（%s）",
                  str(getattr(impulse, "fact", "") or getattr(impulse, "why", ""))[:50])
         return True
 
@@ -563,6 +631,32 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             log.debug("现状注入 planner 失败，本轮跳过", exc_info=True)
             return None
 
+    @staticmethod
+    def _hook_continue(payload: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if payload is None:
+            return None
+        return {"action": "continue", "modified_kwargs": payload}
+
+    def _mark_proactive_replyer(self, kwargs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """给本轮 replyer 工具参数挂一个私有任务标记，后续回调原样带回。"""
+        pending = getattr(self, "_pending_trend", None)
+        if not isinstance(pending, dict):
+            return None
+        if str(kwargs.get("reply_message_id") or "").strip():
+            return None
+        stream_id = trend.describe_stream(**kwargs)
+        if not stream_id or stream_id != str(pending.get("stream") or ""):
+            return None
+        if datetime.now().timestamp() - float(pending.get("at") or 0.0) > PENDING_TTL_SECONDS:
+            return None
+        raw_args = kwargs.get("reply_tool_args")
+        reply_tool_args = dict(raw_args) if isinstance(raw_args, dict) else {}
+        reply_tool_args[_PROACTIVE_REPLY_FLAG] = str(pending.get("task_id")
+                                                     or pending.get("stream") or "")
+        payload = dict(kwargs)
+        payload["reply_tool_args"] = reply_tool_args
+        return payload
+
     @HookHandler(
         trend.HOOK_REPLYER,
         name="mai_student_trend_replyer",
@@ -572,59 +666,155 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         error_policy=ErrorPolicy.SKIP,
     )
     async def inject_replyer_trend(self, **kwargs: Any) -> Optional[Dict[str, Any]]:
-        if not bool(getattr(self.config.voice, "inject_hints", True)):
-            return None
-        if self.world is None:
-            return None
-        stream_id = trend.describe_stream(**kwargs)
-        if not stream_id:
-            return None
+        payload: Optional[Dict[str, Any]] = None
         try:
+            # 先挂标记：即使这次不注入现状（开关关闭/被节流/世界未就绪），
+            # 回复回调也必须知道它是插件主动任务。
+            payload = self._mark_proactive_replyer(kwargs)
+            if not bool(getattr(self.config.voice, "inject_hints", True)):
+                return self._hook_continue(payload)
+            if self.world is None:
+                return self._hook_continue(payload)
+            stream_id = trend.describe_stream(**kwargs)
+            if not stream_id:
+                return self._hook_continue(payload)
             allowed = await self._hint_streams()
             if allowed and stream_id not in allowed:
-                return None
+                return self._hook_continue(payload)
             if self._hint_throttled("replyer:" + stream_id):
-                return None
+                return self._hook_continue(payload)
             view, needs, events = self._trend_snapshot()
             _, replyer_text = trend.trend_texts(view, needs, events)
             if not replyer_text:
-                return None
-            payload = dict(kwargs)  # 整体回传
+                return self._hook_continue(payload)
+            if payload is None:
+                payload = dict(kwargs)  # 整体回传
             appended = trend.append_extra_prompt(payload, replyer_text)
             if not appended:
-                return None
-            return {"action": "continue", "modified_kwargs": payload}
+                return self._hook_continue(payload)
+            return self._hook_continue(payload)
         except Exception:  # noqa: BLE001
             log.debug("现状注入 replyer 失败，本轮跳过", exc_info=True)
-            return None
+            return self._hook_continue(payload)
 
     @HookHandler(
         trend.HOOK_REPLYER_DONE,
         name="mai_student_trend_record",
-        description="回复发出后核对：递出去的趋势真的被说出来了没有",
+        description="标记本轮主动回复已生成，等待发送前的最终确认",
         mode=HookMode.OBSERVE,
         error_policy=ErrorPolicy.SKIP,
     )
     async def record_after_reply(self, **kwargs: Any) -> None:
-        pending = self._pending_trend
+        pending = getattr(self, "_pending_trend", None)
         if not isinstance(pending, dict):
             return
         try:
-            if datetime.now().timestamp() - float(pending.get("at") or 0.0) > 600:
+            if str(kwargs.get("reply_message_id") or "").strip():
+                return
+            stream_id = trend.describe_stream(**kwargs)
+            if stream_id and stream_id != str(pending.get("stream") or ""):
+                return
+            reply_tool_args = kwargs.get("reply_tool_args")
+            if not isinstance(reply_tool_args, dict) or _PROACTIVE_REPLY_FLAG not in reply_tool_args:
+                return
+            sentinel = str(reply_tool_args.get(_PROACTIVE_REPLY_FLAG) or "")
+            task_id = str(pending.get("task_id") or pending.get("stream") or "")
+            if not sentinel or sentinel != task_id:
+                return
+            if datetime.now().timestamp() - float(pending.get("at") or 0.0) > PENDING_TTL_SECONDS:
                 self._pending_trend = None
                 return
-            response = str(kwargs.get("response") or "")
+            response = str(kwargs.get("response") or "").strip()
             if not response:
                 return
-            fact = str(pending.get("fact") or "")
-            head = fact[:12]
-            if head and head in response:
-                now = datetime.now()
-                self._note_said(response, _TrendEcho(fact, pending.get("why") or ""), now)
-            self._pending_trend = None
+            # after_response 还可能在改写/重试之前触发；只暂存正文，
+            # 真正进入发送阶段由 before_post_process 记账。
+            pending["ready_at"] = datetime.now().timestamp()
+            pending["reply_text"] = response
         except Exception:  # noqa: BLE001
-            log.debug("趋势记账失败", exc_info=True)
+            log.debug("标记主动回复失败", exc_info=True)
+
+    @HookHandler(
+        "maisaka.reply.before_post_process",
+        name="mai_student_proactive_record",
+        description="主动回复生成成功并进入发送阶段时，记一次主动发言",
+        mode=HookMode.OBSERVE,
+        error_policy=ErrorPolicy.SKIP,
+    )
+    async def record_confirmed_proactive_reply(self, **kwargs: Any) -> None:
+        pending = getattr(self, "_pending_trend", None)
+        if not isinstance(pending, dict) or not pending.get("ready_at"):
+            return
+        try:
+            if str(kwargs.get("reply_message_id") or "").strip():
+                return
+            if trend.describe_stream(**kwargs) != str(pending.get("stream") or ""):
+                return
+            now = datetime.now()
+            if now.timestamp() - float(pending.get("at") or 0.0) > PENDING_TTL_SECONDS:
+                self._pending_trend = None
+                return
+            response = str(kwargs.get("response") or "").strip()
+            if not response:
+                return
             self._pending_trend = None
+            self._note_said(response,
+                            _TrendEcho(str(pending.get("fact") or ""),
+                                       str(pending.get("why") or ""),
+                                       str(pending.get("kind") or "")),
+                            now)
+        except Exception:  # noqa: BLE001
+            log.debug("主动发言确认记账失败", exc_info=True)
+
+    @HookHandler(
+        "chat.receive.after_process",
+        name="mai_student_activity_rhythm",
+        description="只从目标对象的真实私聊学习分时活跃度，不保存消息内容",
+        mode=HookMode.OBSERVE,
+        error_policy=ErrorPolicy.SKIP,
+    )
+    async def record_user_activity(self, message: Optional[Dict[str, Any]] = None,
+                                   **kwargs: Any) -> None:
+        """观察真实入站私聊；群聊、通知、非目标对象与其他私聊全部排除。"""
+        try:
+            if self.world is None:
+                return
+            cfg = self.config.voice
+            if not bool(getattr(cfg, "adaptive_rhythm", True)):
+                return
+            msg = message if isinstance(message, dict) else kwargs.get("message")
+            if not isinstance(msg, dict) or msg.get("is_notify"):
+                return
+            info = msg.get("message_info") if isinstance(msg.get("message_info"), dict) else {}
+            if info.get("group_info"):
+                return
+            chat_type = str(msg.get("chat_type") or info.get("chat_type") or "").strip().lower()
+            if chat_type and chat_type != "private":
+                return
+            stream_id = str(msg.get("session_id") or msg.get("stream_id") or "").strip()
+            if not stream_id:
+                return
+            user_info = info.get("user_info") if isinstance(info.get("user_info"), dict) else {}
+            sender = str(user_info.get("user_id") or "").strip()
+            if not sender:
+                return
+            raw_target = str(getattr(cfg, "target_qq", "") or "").strip()
+            if raw_target:
+                qqs = voice_targets.parse_qqs(raw_target)
+                if not qqs or sender not in qqs:
+                    return
+            # 发送者匹配还不够：只认宿主解析出的目标私聊流，漏带群标记的消息也不混入。
+            allowed = await self._hint_streams()
+            if stream_id not in allowed:
+                return
+            now = datetime.now().replace(microsecond=0)
+            voice_activity.record_user_message(self.world.state, now)
+            # 消息频繁时也最多每 5 分钟存一次；正常节拍存档与卸载存档都会带上计数。
+            if self._data_dir is not None and now.timestamp() - self._activity_saved_at >= 300:
+                self._save()
+                self._activity_saved_at = now.timestamp()
+        except Exception:  # noqa: BLE001 - 学习失败不能挡住正常聊天与唤醒
+            log.debug("分时活跃度观察失败", exc_info=True)
 
     @HookHandler(
         "chat.receive.after_process",

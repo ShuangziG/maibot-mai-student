@@ -127,7 +127,7 @@ h1{font-family:var(--hand);font-size:34px;font-weight:700;letter-spacing:1px}
 .legend span{display:flex;align-items:center;gap:5px}
 .legend i{width:14px;height:9px;border:1.2px solid var(--ink);border-radius:2px;display:inline-block}
 
-/* ---------- 她自己在过的时间 */
+/* ---------- 她空闲时的小打算 */
 .thread{border:1.6px dashed var(--ink);border-radius:var(--sketch2);padding:15px 17px;background:var(--pink-soft)}
 .thread-top{display:flex;gap:14px;align-items:flex-start}
 .thread-ico{width:46px;height:46px;border:1.5px solid var(--ink);border-radius:var(--sketch);
@@ -402,6 +402,14 @@ function tabsHTML(){
 }
 
 /* ============================================================ 此刻 */
+/* 专注读数在课堂外仍有意义，但“听不听得进去”只描述正课状态。 */
+function classAttentionLabel(kind, focus){
+  if(kind !== "class") return "";
+  var level = clamp01(focus);
+  if(level >= 0.55) return "还听得进去";
+  if(level >= 0.38) return "有点走神";
+  return "不太在状态";
+}
 function nowCard(snap){
   var now = snap.now || {}, meta = snap.meta || {};
   var kind = String(now.kind || "");
@@ -411,7 +419,8 @@ function nowCard(snap){
   var pills = "";
   pills += '<span class="pill p1">' + esc(KIND_LABEL[kind] || kind || "此刻") + "</span>";
   var focus = clamp01((snap.needs || {}).focus);
-  pills += '<span class="pill p2">' + (focus >= 0.55 ? "还听得进去" : (focus >= 0.38 ? "有点走神" : "不太在状态")) + "</span>";
+  var attention = classAttentionLabel(kind, focus);
+  if(attention) pills += '<span class="pill p2">' + attention + "</span>";
   if(String(rhythm.evening || "") === "loose") pills += '<span class="pill p3">今天放学就回家</span>';
 
   var left = num(now.left_minutes, 0);
@@ -449,15 +458,17 @@ function nowCard(snap){
     "</section>";
 }
 
-/* ============================================================ 她自己在过的时间 */
+/* ============================================================ 她的想法 */
 var TAG_ICON = {hobby:"🧩", study:"📝", social:"💬", chores:"🧹", outdoors:"🌳",
                rest:"🛋", scroll:"📱", snack:"🍜"};
+var ACTIVITY_LABEL = {rest:"歇着", scroll:"刷手机", snack:"找点吃的", hobby:"弄自己的爱好",
+                      study:"补作业", social:"找人说话", chores:"顺手做点家务", outdoors:"出门走走"};
 function intentCard(snap){
   var it = ((snap.ui || {}).intent) || {};
   var thread = it.thread;
   var out = '<section class="card alt"><span class="tape t-mint"></span>' +
-    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--mint)"></span>她自己在过的时间</div>' +
-    '<div class="card-sub">她空下来自己挑的事</div></div>';
+    '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--mint)"></span>她空闲时的小打算</div>' +
+    '<div class="card-sub">空闲时想做的事，以及最近更愿意做的事</div></div>';
   if(thread && thread.title){
     var icon = TAG_ICON[thread.tag] || "🧩";
     out += '<div class="thread"><div class="thread-top">' +
@@ -471,7 +482,7 @@ function intentCard(snap){
           (thread.next_action ? "；" + esc(thread.next_action) : "") + "</div>" +
       "</div></div></div>";
   } else {
-    out += '<div class="thread"><div class="why">这会儿还没有特别想接着做的事——空下来的时候她就这样待着。</div></div>';
+    out += '<div class="thread"><div class="why">暂时没有正在接着做的事。</div></div>';
   }
   var wishes = it.wishes || [];
   if(wishes.length){
@@ -491,7 +502,7 @@ function intentCard(snap){
   if(keys.length){
     keys.sort(function(a,b){ return num(pref[b]) - num(pref[a]); });
     out += '<div class="kv" style="margin-top:10px">做下来最舒服的：';
-    out += keys.slice(0,3).map(function(k){ return "<b>" + esc(k) + "</b> " + pct(pref[k]) + "%"; }).join(" · ");
+    out += keys.slice(0,3).map(function(k){ return "<b>" + esc(ACTIVITY_LABEL[k] || "其他活动") + "</b> " + pct(pref[k]) + "%"; }).join(" · ");
     out += "</div>";
   }
   return out + "</section>";

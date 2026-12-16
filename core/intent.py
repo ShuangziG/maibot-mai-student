@@ -38,6 +38,8 @@ KEEP_DAYS = 14
 PREF_FLOOR = 0.25
 #: 偏好滑动平均的新样本权重（0.35 = 三四次就能明显拉走）
 PREF_ALPHA = 0.35
+#: 心情低于或等于这个值，才会真的冒出「想找人说说话」的念头
+SOCIAL_LOW_MOOD = 0.45
 
 # ---------------------------------------------------------------- 一天里的哪一段
 
@@ -228,6 +230,11 @@ def _day_text(day: Any) -> str:
     return str(day or "")[:10]
 
 
+def _is_legacy_seeded_wish(row: Dict[str, Any]) -> bool:
+    """旧版每天硬塞的社交/家务占位；新版生成的真实念头都带 origin。"""
+    return (not row.get("origin") and str(row.get("tag") or "") in ("social", "chores"))
+
+
 def threads(state: Any) -> List[Dict[str, Any]]:
     rows = _store(state).get("threads")
     return [dict(r) for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
@@ -235,7 +242,8 @@ def threads(state: Any) -> List[Dict[str, Any]]:
 
 def wishes(state: Any) -> List[Dict[str, Any]]:
     rows = _store(state).get("wishes")
-    return [dict(r) for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+    return ([dict(r) for r in rows if isinstance(r, dict) and not _is_legacy_seeded_wish(r)]
+            if isinstance(rows, list) else [])
 
 
 def prefs(state: Any) -> Dict[str, float]:
@@ -273,6 +281,11 @@ def _save_threads(state: Any, rows: List[Dict[str, Any]]) -> None:
 def _save_wishes(state: Any, rows: List[Dict[str, Any]]) -> None:
     store = _store(state)
     store["wishes"] = rows[-KEEP_WISHES:]
+
+
+def social_wanted(state: Any) -> bool:
+    """此刻是否真的有点闷、想找人说说话。"""
+    return _needs(state)["mood"] <= SOCIAL_LOW_MOOD
 
 
 def _save_pref(state: Any, tag: str, value: float) -> None:
@@ -522,7 +535,7 @@ def _explain(activity: Activity, n: Dict[str, float], interest: str,
         return "饿了"
     if activity.tag == "study" and n["focus"] >= 0.55:
         return "现在脑子还清醒"
-    if activity.tag == "social" and n["mood"] <= 0.45:
+    if activity.tag == "social" and n["mood"] <= SOCIAL_LOW_MOOD:
         return "想找人说说话"
     if activity.tag == "outdoors" and n["stress"] >= 0.5:
         return "屋里太闷，想出去透口气"
@@ -746,12 +759,34 @@ def _touch_wishes(state: Any, ctx: Ctx, decision: Decision) -> None:
     if not rows:
         return
     for row in rows:
-        if str(row.get("tag") or "") == decision.tag and str(row.get("status") or "") in ("todo", "now"):
+        if (str(row.get("tag") or "") == decision.tag
+                and str(row.get("status") or "") in ("todo", "now", "dragging")):
             done = decision.completed or not decision.thread_id
             row["status"] = "done" if done else "now"
             row["note"] = "做完了" if done else "正在做"
             break
     _save_wishes(state, rows)
+
+
+def _sync_social_wish(state: Any, rows: List[Dict[str, Any]], key: str) -> List[Dict[str, Any]]:
+    """按真实心情维护当天的社交念头；不碰旧版没有 origin 的占位。"""
+    if not social_wanted(state):
+        return [row for row in rows if not (
+            str(row.get("day") or "") == key
+            and str(row.get("tag") or "") == "social"
+            and str(row.get("origin") or "") == "needs"
+            and str(row.get("status") or "") in ("todo", "dragging", "now")
+        )]
+    if any(str(row.get("day") or "") == key and str(row.get("tag") or "") == "social"
+           for row in rows):
+        return rows
+    if len(rows) < KEEP_WISHES:
+        rows.append({
+            "id": "wish-%s-social" % key, "day": key, "tag": "social",
+            "text": "找人说说话", "status": "todo",
+            "note": "心里闷闷的，想找人说说话", "origin": "needs",
+        })
+    return rows
 
 
 def ensure_wishes(state: Any, day: Any, r: random.Random) -> List[Dict[str, Any]]:
@@ -761,41 +796,47 @@ def ensure_wishes(state: Any, day: Any, r: random.Random) -> List[Dict[str, Any]
     """
     key = _day_text(day)
     rows = wishes(state)
-    if rows and str(rows[0].get("day") or "") == key:
-        return rows
-    fresh: List[Dict[str, Any]] = []
-    # 1) 没做完的念头：直接进清单
-    for row in threads(state):
-        if str(row.get("status") or "") != "active":
-            continue
-        fresh.append({
-            "id": "wish-%s-%s" % (key, str(row.get("id") or "")),
-            "day": key, "tag": str(row.get("tag") or ""),
-            "text": "接着弄「%s」" % str(row.get("title") or "那件事"),
-            "status": "todo",
-            "note": "上次被打断" if row.get("interrupted") else "还没做完",
-        })
-    # 2) 昨天没勾掉的：拖着
-    for row in rows:
-        if str(row.get("status") or "") in ("todo", "now") and len(fresh) < KEEP_WISHES - 2:
+    if not (rows and str(rows[0].get("day") or "") == key):
+        fresh: List[Dict[str, Any]] = []
+        # 1) 没做完的念头：直接进清单
+        for row in threads(state):
+            if str(row.get("status") or "") != "active":
+                continue
             fresh.append({
-                "id": "wish-%s-drag-%d" % (key, len(fresh)),
+                "id": "wish-%s-%s" % (key, str(row.get("id") or "")),
                 "day": key, "tag": str(row.get("tag") or ""),
-                "text": str(row.get("text") or ""), "status": "dragging",
-                "note": "昨天就说了，今天还是没动",
+                "text": "接着弄「%s」" % str(row.get("title") or "那件事"),
+                "status": "todo", "origin": "thread",
+                "note": "上次被打断" if row.get("interrupted") else "还没做完",
             })
-    # 3) 补两条「想做的」：跟人说说话 / 顺手做点家务
-    for tag, text in (("social", "找人说说话"), ("chores", "顺手把屋里收拾一下")):
-        if len(fresh) >= KEEP_WISHES - 1:
-            break
-        if any(str(row.get("tag") or "") == tag for row in fresh):
-            continue
-        fresh.append({
-            "id": "wish-%s-%s" % (key, tag), "day": key, "tag": tag,
-            "text": text, "status": "todo", "note": "想到了",
-        })
-    _save_wishes(state, fresh)
-    return fresh
+        # 2) 昨天没勾掉的：拖着
+        for row in rows:
+            if str(row.get("status") or "") in ("todo", "now") and len(fresh) < KEEP_WISHES:
+                fresh.append({
+                    "id": "wish-%s-drag-%d" % (key, len(fresh)),
+                    "day": key, "tag": str(row.get("tag") or ""),
+                    "text": str(row.get("text") or ""), "status": "dragging",
+                    "note": "昨天就说了，今天还是没动",
+                    "origin": str(row.get("origin") or "thread"),
+                })
+        rows = fresh
+    rows = _sync_social_wish(state, rows, key)
+    _save_wishes(state, rows)
+    return rows
+
+
+def complete_social_wish(state: Any, day: Any, note: str = "说过了") -> Optional[Dict[str, Any]]:
+    """确认主动聊过之后，把当天真实的社交念头勾掉；没有对应念头就不造一条。"""
+    key = _day_text(day)
+    rows = wishes(state)
+    for row in rows:
+        if (str(row.get("day") or "") == key and str(row.get("tag") or "") == "social"
+                and str(row.get("status") or "") in ("todo", "dragging", "now")):
+            row["status"] = "done"
+            row["note"] = str(note or "说过了")
+            _save_wishes(state, rows)
+            return dict(row)
+    return None
 
 
 # ---------------------------------------------------------------- 她主动说过什么

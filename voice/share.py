@@ -112,7 +112,8 @@ def candidates(state: Any, events: Sequence[Any], *, threshold: float = 0.55,
         if str(row.get("status") or "") not in ("todo", "dragging"):
             continue
         text = str(row.get("text") or "")
-        if not text or str(row.get("tag") or "") != "social":
+        if (not text or str(row.get("tag") or "") != "social"
+                or not intent_mod.social_wanted(state)):
             continue
         out.append(Impulse("wish", "有个念头想问你", "今天想：%s" % text, 0.6, 0.1))
 

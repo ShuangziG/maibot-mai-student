@@ -206,10 +206,78 @@ def test_generated_text_never_uses_school_words_at_home():
 
 def test_wishes_are_made_once_per_day():
     st = new_state()
+    st.needs.mood = 0.3
     rows = intent.ensure_wishes(st, "2026-12-12", random.Random(1))
-    assert rows and all(r["status"] in ("todo", "dragging") for r in rows)
+    assert len(rows) == 1
+    assert rows[0]["tag"] == "social" and rows[0]["origin"] == "needs"
+    assert rows[0]["status"] == "todo"
     again = intent.ensure_wishes(st, "2026-12-12", random.Random(9))
     assert again == rows
+
+
+def test_neutral_mood_creates_no_default_wishes_or_wish_impulses():
+    st = new_state()
+    assert not intent.social_wanted(st)
+    assert intent.ensure_wishes(st, "2026-12-12", random.Random(1)) == []
+    assert st.evolution["intent"]["wishes"] == []
+    impulses = share.candidates(st, [], threshold=0.5)
+    assert not any(imp.kind == "wish" for imp in impulses)
+    assert not any("找人说说话" in imp.fact for imp in impulses)
+
+
+def test_legacy_seeded_wishes_are_filtered_out_and_cleaned_on_refresh():
+    st = new_state()
+    st.evolution["intent"] = {"wishes": [
+        {"id": "wish-2026-12-12-social", "day": "2026-12-12", "tag": "social",
+         "text": "找人说说话", "status": "todo", "note": "想到了"},
+        {"id": "wish-2026-12-12-chores", "day": "2026-12-12", "tag": "chores",
+         "text": "顺手把屋里收拾一下", "status": "dragging", "note": "昨天就说了，今天还是没动"},
+    ]}
+    assert intent.wishes(st) == []
+    assert not [imp for imp in share.candidates(st, [], threshold=0.5) if imp.kind == "wish"]
+    assert intent.complete_social_wish(st, date(2026, 12, 12)) is None
+    assert intent.ensure_wishes(st, date(2026, 12, 12), random.Random(1)) == []
+    assert st.evolution["intent"]["wishes"] == []
+
+
+def test_low_mood_wish_is_real_and_disappears_when_mood_recovers():
+    st = new_state()
+    st.needs.mood = 0.3
+    rows = intent.ensure_wishes(st, "2026-12-12", random.Random(1))
+    assert len(rows) == 1 and rows[0]["tag"] == "social"
+    assert rows[0]["text"] == "找人说说话" and rows[0]["origin"] == "needs"
+    assert not any(row["tag"] == "chores" for row in rows)
+    wish = [imp for imp in share.candidates(st, [], threshold=0.5) if imp.kind == "wish"]
+    assert len(wish) == 1 and wish[0].fact == "今天想：找人说说话"
+
+    st.needs.mood = 0.8
+    assert intent.ensure_wishes(st, "2026-12-12", random.Random(9)) == []
+    assert st.evolution["intent"]["wishes"] == []
+    assert not [imp for imp in share.candidates(st, [], threshold=0.5) if imp.kind == "wish"]
+
+
+def test_doing_social_activity_or_confirming_it_closes_a_dragging_wish():
+    st = new_state()
+    st.needs.mood = 0.3
+    assert intent.ensure_wishes(st, "2026-12-12", random.Random(1))[0]["status"] == "todo"
+    dragged = intent.ensure_wishes(st, "2026-12-13", random.Random(1))
+    assert len(dragged) == 1 and dragged[0]["status"] == "dragging" and dragged[0]["origin"] == "needs"
+    ctx_day = ctx(day="2026-12-13", now_iso="2026-12-13T15:30:00")
+    intent.settle(st, intent.Decision(tag="social", label="找人说话", action="聊了一会儿"),
+                  ctx_day, random.Random(1))
+    done = intent.wishes(st)
+    assert len(done) == 1 and done[0]["status"] == "done" and done[0]["note"] == "做完了"
+    assert not [imp for imp in share.candidates(st, [], threshold=0.5) if imp.kind == "wish"]
+
+    st2 = new_state()
+    st2.needs.mood = 0.3
+    assert intent.ensure_wishes(st2, "2026-12-12", random.Random(1))[0]["status"] == "todo"
+    st2.needs.mood = 0.8  # 即使心情已经恢复，确认主动聊过也应把已有念头勾掉
+    closed = intent.complete_social_wish(st2, date(2026, 12, 12))
+    assert closed is not None and closed["status"] == "done" and closed["note"] == "说过了"
+    assert intent.wishes(st2)[0]["status"] == "done"
+    assert intent.complete_social_wish(st2, date(2026, 12, 12)) is None
+    assert len(intent.wishes(st2)) == 1
 
 
 # ---------------------------------------------------------------- 放学后松动

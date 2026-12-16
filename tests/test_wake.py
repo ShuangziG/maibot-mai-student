@@ -26,7 +26,7 @@ from interfaces.body_bridge import BodyBridge  # noqa: E402
 
 
 NIGHT = datetime(2026, 12, 15, 0, 30)   # 周一深夜，普通档作息处于睡眠中
-TARGET_QQ = "0000000000"  # 脱敏后的测试夹具，不是真实 QQ 号
+TARGET_QQ = "2710555725"
 TARGET_STREAM = "stream-1"
 
 
