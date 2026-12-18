@@ -51,7 +51,7 @@ MORNING = (
     "窗玻璃上一层雾，用手指划了个圈又擦掉",
     "值日没擦黑板，被写上了「今天早读」",
     "课文读得挺响，眼睛一直盯着门口看谁来",
-    "同桌一直没来，椅子上的书摊了一整天",
+    "同桌的书立在我俩桌子中间，早读结束才想起来还回去",
     "前一天没背完的古文，硬着头皮往下念",
 )
 
@@ -74,22 +74,22 @@ STRONG = (
     "这节课的例题我预习过，跟得特别顺",
     "老师讲到一半，我先说出了答案",
     "举手被点到，答完了还有点得意",
-    "下课铃响了，心里有点不想走",
+    "被老师点名夸了一句，坐下先把背挺直了",
 )
 
 FLAT = (
     "上到一半开始算还有几分钟下课",
     "把课本翻到后面一课先看了看",
-    "老师在念课件，我在抄黑板角上的日期",
-    "听是听了，没什么感觉",
+    "老师在念课件，我在草稿纸角上画了一排小方格",
+    "笔掉在地上，我弯腰捡起来，顺手把鞋带也紧了紧",
     "脑子里一直在想中午吃什么",
     "抄完笔记才发现抄漏了一行",
-    "窗外的树叶一直在响，比课本有意思",
+    "我把课程表上今天这几格都用铅笔描了一遍",
 )
 
 BIG_BREAK = (
     "跑操到第三圈开始偷着走",
-    "口号喊得比谁都响，其实是喊给后面盯着的班主任听",
+    "喊口号只张嘴，看见班主任走过来才出了声",
     "广播体操第三节永远做反",
     "鞋带松了，跑到一半蹲下去系",
     "太阳正好照在眼睛上，眯着跑完",
@@ -108,34 +108,35 @@ BREAK = (
     "擦黑板擦到一半，粉笔灰呛得直咳",
     "前桌在讲昨天看的剧，我插了两句",
     "只够把水喝完，别的什么也没干",
-    "把下节课的书先摆出来，然后就没别的事干了",
+    "把下节课的书摆好，人又趴回桌上了",
 )
 
+# 三档都写好入口里的具体东西：好评不靠「绝绝子」，差评落在咸、油、生、凉上。
 LUNCH_GOOD = (
-    "抢到最后一份红烧肉",
-    "窗口的阿姨今天手没抖，多给了半勺",
-    "米饭刚出锅，冒着热气",
-    "和同学拼了一碗汤，喝完还想再来一碗",
-    "今天有鸡腿，坐下来第一件事是先拍照",
-    "打饭的队伍正好断在我前面",
+    "抢到了最后一份糖醋小排，阿姨还把盘底的汁给我浇在饭上",
+    "窗口的阿姨今天手没抖，肉片比平时多给了小半勺",
+    "我赶上了刚出锅的番茄牛腩，端到桌上还烫嘴",
+    "我打完饭正好看见新炒了一锅青椒肉丝，又回去让阿姨添了一勺",
+    "今天有炸鸡腿，我啃到最后连手指上的脆皮都嗦干净了",
+    "打饭的队伍正好断在我前面，我还挑了个靠窗的位置",
 )
 
 LUNCH_OK = (
-    "两个菜一份饭，米饭有点硬",
-    "番茄炒蛋里只有番茄",
-    "排到我的时候前面那道菜刚好没了，换了个差不多的",
-    "三个人挤一张桌子，菜放中间分着吃",
-    "汤是免费的，喝了两碗，菜就吃得少了",
-    "不锈钢餐盘边上蹭了一圈油，拿纸擦了两下",
+    "我打了两个菜一份饭，菜有点咸，就着米饭倒也吃饱了",
+    "番茄炒蛋里鸡蛋没几块，汤泡饭还算能咽",
+    "我排到时想吃的菜刚见底，阿姨给浇了两勺汤，换了旁边的土豆片",
+    "土豆片切得厚薄不匀，有几片软了，有几片还脆，拌着饭吃完了",
+    "我打的那份肉末豆角油有点大，拿餐盘边的白菜擦了擦嘴",
+    "汤是温的，我喝了两口，把饭吃完就又去教室了",
 )
 
 LUNCH_BAD = (
-    "只打了两个素菜，饭剩了半盒",
-    "菜里全是萝卜，肉片薄得能透光",
-    "刷卡之后看了一眼余额，后面几天得省着",
-    "排到窗口只剩最后一点菜底",
-    "吃两口就放下了，回教室泡了包面",
-    "阿姨手一抖，一勺菜里有半勺是汤",
+    "我打的包菜泡在厚厚一层油里，扒开菜叶底下全是油汤",
+    "土豆丝外面咸得发苦，咬开里面还夹生",
+    "我那份米饭硬邦邦的，粘在餐盘底刮都刮不下来",
+    "炸鸡块外面的面衣厚得咬不到肉，里头还是凉的",
+    "青椒炒肉咸得我舌尖发麻，吃了两口就端着盘子去灌水",
+    "我那份番茄炒蛋凉透了，汤面上一层油凝在盘边，拌都拌不开",
 )
 
 NOON = (
@@ -161,7 +162,7 @@ PE = (
 )
 
 EVENING = (
-    "整间教室只剩笔尖划纸的声音",
+    "笔芯写到一半没油了，我拿笔尖在草稿纸上划了两道",
     "灯管闪了两下才稳住",
     "窗外的球场还亮着灯，人已经走光了",
     "卷子翻到第三页就卡住了",
@@ -217,10 +218,10 @@ EXAM_BEFORE = (
 EXAM_AFTER = (
     "成绩贴在后门边上，一堆人挤着看",
     "答题卡上最后一道大题只写了个解",
-    "名次出来，从后面往前找很快就找到了",
+    "成绩单贴出来，我先从最后一行开始找自己的名字",
     "想对答案，又怕知道自己错在哪",
-    "班主任把卷子摔在讲台上",
-    "比上次多考了二十来分，走路都觉得轻",
+    "老师把一摞卷子放在讲台上磕了磕，全班都跟着抬头",
+    "比上次多考了二十来分，回家路上我特意绕去买了杯喝的",
     "回家路上一直在想那道选择到底选哪个",
 )
 
@@ -232,7 +233,7 @@ TALK = (
     "最后说不是不让你玩，是时候不对",
     "出来的时候走廊里已经没人，晚自习开始了",
     "给我妈打了个电话，我站在办公室门口听",
-    "说着说着我自己也觉得没理",
+    "出来才想起她让我后天把改好的卷子送过去",
 )
 
 MATE = (
@@ -278,11 +279,11 @@ FAMILY = (
 )
 
 GENERIC = (
-    "就这么过去了",
-    "没什么特别的，一天过了一半",
-    "该做的做完了，剩下的往后拖",
-    "一整天都在赶下一件事",
-    "时间过得比想得快",
+    "我去接水时碰见隔壁班的人，互相点了下头就各走各的",
+    "下午把作业登记本翻了三遍，还是有一项想不起来写了没有",
+    "我站起来时校服袖子挂在椅背上，差点把整张椅子带倒",
+    "回座位才发现裤兜里的纸巾跟校服一起洗成了团团",
+    "放了学在校门口站了一会儿，才想起有本书忘在桌肚里",
 )
 
 # 教师习惯按科目切（原型里「数学课被放电影了」就是这里串味的）——
@@ -312,12 +313,362 @@ GENERIC_HABITS = ("讲评作业讲到下课", "念课件念了一节课", "讲�
 
 # 语气收尾：只有对应标签 / 状态命中才挂，且不是每句都挂（默认 40% 概率）。
 CLOSERS = {
-    "夜猫子": ("反正睡了也睡不着。", "这个点我反倒清醒。", "夜里脑子转得比白天快。"),
-    "摆烂中": ("算了，先这样。", "不想管了。", "反正也补不回来。"),
-    "粘人": ("想找个人说两句。", "一个人闷得慌。", "有点想找人聊会儿。"),
-    "数学恐惧": ("看见这几个字就头疼。", "数学我是真的没法子。"),
-    "tired": ("眼睛睁不太开。", "脑子像塞了棉花。", "眼皮一直往下掉。"),
-    "stress": ("心里一直压着件事。", "总觉得有什么没做完。"),
+    "夜猫子": ("再刷五分钟就睡。", "这会儿脑子倒还清楚。", "手机再亮一会儿就放枕边。"),
+    "摆烂中": ("先这样吧，懒得动了。", "不想管了，晚点再说。", "算了，先放着吧。"),
+    "粘人": ("想找人说两句话。", "群里怎么还没人吭声。", "算了，先翻翻聊天记录。"),
+    "数学恐惧": ("看见公式就头疼。", "发卷子前我得先缓一口气。"),
+    "tired": ("眼睛快睁不开了。", "脑子这会儿转不动。", "眼皮一直往下掉。"),
+    "stress": ("还有件事压在心上。", "总觉得有东西没做完。"),
+}
+
+# 学段只换「眼前能看见什么」，不换事实：初中写课桌、校服、晚自习的小动作；
+# 大学写早八、食堂窗口、宿舍阳台和兼职。每个池都是能独立成立的短句，
+# 学段模板不套空壳，senior 沿用上面的原始池。
+_STAGE_POOLS = {
+    "junior": {
+        "morning": [
+            "我把早饭的包子塞在桌肚里，趁老师转身咬了一口",
+            "我把语文书翻到要背的那页，念着念着眼睛看到窗外去了",
+            "英语听写本发下来错了三个，我先拿橡皮擦掉重写",
+            "数学练习册还差一页，早读铃响前我赶着往上填",
+            "同桌在背课文，我跟着张嘴，其实在数离下课还有几分钟",
+            "校服拉链没拉好，被门口值日生指了指，我赶紧拉到顶",
+            "生物书压在语文书下面，我翻页的时候手一直挡着",
+            "窗台上的绿萝刚浇过水，叶子碰到我胳膊，有点凉"
+        ],
+        "weak": [
+            "我盯着课本上的图看了半天，还是没跟上老师的思路",
+            "橡皮让我抠成了一个小坑，题也没算出来",
+            "笔记只抄了标题，后面全在跟同桌数还剩几分钟下课",
+            "老师点到我，我站起来又把问题小声问了一遍",
+            "我把直尺在桌上转了两圈，它掉下去，我弯腰捡了三回",
+            "抄黑板右上角的作业登记，抄着抄着串了行"
+        ],
+        "strong": [
+            "老师提问几道题我都答上来了，坐下时背挺得直了点",
+            "上黑板做对了那道题，回到座位才发现粉笔灰沾了半手",
+            "同桌凑过来问我的思路，我拿铅笔在草稿纸上给她又画了一遍",
+            "今天学的内容我昨晚预习过，老师一讲就接上了",
+            "老师夸了我一句，那节课记作业时我的字都比平时工整"
+        ],
+        "flat": [
+            "我跟着把书翻了三页，老师讲到哪我就拿笔划到哪",
+            "外面传来体育课的哨声，我的笔尖跟着停了一下",
+            "太阳照在课桌上，我把课程表边角抠毛了",
+            "黑板上的题我都抄完了，脑子还没开始转",
+            "老师照着课件念，我在草稿纸角上画了一排小方格"
+        ],
+        "big_break": [
+            "我跟着班里做眼保健操，按到睛明穴偷偷睁眼看了看窗外",
+            "全班在走廊排好队，我数前面同学书包上挂了几个小玩偶",
+            "我跑了两步被老师喊慢点，干脆改成走",
+            "我拿着跳绳下楼，结果绳子在口袋里打成了死结",
+            "打水的人排到拐角，我探身看了一眼就回座位了"
+        ],
+        "brk": [
+            "我把下节课的书和练习册翻出来，摞在桌角",
+            "后排同学在比谁的橡皮弹得远，有一块砸到了我椅子腿",
+            "我找同桌借修正带，她从头上拆下来只给我绕了一小圈",
+            "老师刚走，前排就转过来问我最后一道题要不要一起算",
+            "我喝了半杯水，还没走到走廊就被上课铃赶回来了"
+        ],
+        "lunch_good": [
+            "今天有糖醋里脊，阿姨给我打了一大勺，米饭也添得满满当当",
+            "我把带来的海苔分给同桌一半，食堂的汤刚盛出来，烫嘴",
+            "我排到了刚出锅的鸡米花，端着盘子往回走时先捏了两块吃",
+            "食堂今天切了西瓜，我咬了一口，汁水顺着手腕往下淌",
+            "我到得巧，正好赶上最后一碗热汤面，连汤都喝掉一半"
+        ],
+        "lunch_ok": [
+            "我打了番茄蛋汤泡饭，鸡蛋少得数得清，吃饱倒还行",
+            "我那份菜有点咸，就着米饭吃了大半盘",
+            "排到我时刚好换了新菜，我尝了一口，不算难吃",
+            "我跟同桌拼了一桌，两个人各自埋头吃，偶尔说两句",
+            "我打了一个荤的一个素的，肉片薄了点，味道还过得去",
+            "我把昨天剩的半盒米饭泡进热汤里，拌了拌就吃完了"
+        ],
+        "lunch_bad": [
+            "我打的包菜上浮着一层厚油，扒开底下全是油汤，浸得饭也腻了",
+            "土豆丝外面咸得发苦，我咬开一截，里面还夹生",
+            "我打的米饭硬邦邦的，粘在餐盘底刮都刮不下来",
+            "我那块炸鸡外面面衣厚得咬不到肉，里面还是凉的",
+            "青椒炒肉咸得我舌头尖发麻，扒了两口饭就端起盘子去灌水",
+            "我那份番茄炒蛋的汤凉了，盘边凝了一圈厚油，拌都拌不开"
+        ],
+        "noon": [
+            "我把校服外套叠了叠垫在胳膊底下，趴桌上睡了二十分钟",
+            "午睡铃响时我正趴在铅笔盒上，半边脸硌出了印子",
+            "我翻来覆去没睡着，就抬着头数教室后墙贴了几张奖状",
+            "窗外有人练鼓号，声音一阵一阵的，我跟着数拍子，越数越清醒",
+            "老师拉了一半窗帘，我趴下没一会儿就睡着了，醒来校服滑到了地上"
+        ],
+        "pe": [
+            "体育课我们先绕操场跑了两圈，跑到一半我鞋带散了，蹲在跑道边系",
+            "老师教三步上篮，我拍了两下球就顾着迈步，结果球滚到场外去了",
+            "我跟同学打羽毛球，捡球的时间比打球还长，手腕倒先酸了",
+            "测一分钟跳绳，我跳到后半程总绊脚，最后手腕被绳子抽红了一道",
+            "太阳底下练队列，我站得腿发直，一喊解散大家全往阴凉处跑"
+        ],
+        "evening": [
+            "第三节晚自习我把数学练习册做到最后一题，卡在应用题上没动笔",
+            "我的作业登记本上还有英语听写没订正，先拿水杯抿了口水压压惊",
+            "老师坐在讲台上批作业，我低头把错题一道一道抄进本子，抄到手腕发酸",
+            "教室灯管忽然闪了一下，全屋人一起抬头，过了两秒又都低下去",
+            "我把同一道应用题翻来覆去读了三遍，问同桌，她皱着眉说她也不会"
+        ],
+        "dorm": [
+            "宿舍有人还在小声讲今天体育课谁摔了一跤，下铺笑得被子直抖",
+            "生活老师从门口走过去，我们一下停了，等她走远又凑着头笑",
+            "洗漱回来，我发现上铺把袜子搭在我床边，拎起来给她扔了回去",
+            "室友在背明天要抽查的古诗，我躺着一句一句接，接错了她就拿枕头拍我",
+            "有人摸黑找手电筒，胳膊碰响了铁皮暖水瓶，全屋憋着笑不敢出声"
+        ],
+        "night": [
+            "我把作业收进书包，明早要背的古诗还只念了两遍",
+            "我关了灯躺着，盯着上铺的床板，楼下有人推着自行车过去，铃声叮了一下",
+            "窗帘没拉好，月光照在书桌上，橡皮的影子拖得老长",
+            "我把明早要穿的校服搭在椅背上，又想起来红领巾还在书包夹层里",
+            "我定了六点二十的闹钟，躺下以后翻了个身，又摸过手机看了一眼"
+        ],
+        "weekend": [
+            "我周六一觉睡到太阳晒被子，醒来听见我妈在厨房剁饺子馅",
+            "我和楼下的同学骑车绕了两圈，回家时书包还没打开过",
+            "我约同学去文具店，两个人在笔记本那排挑了半小时，最后只买了两支笔",
+            "我写了两页数学作业，剩下的时间靠在沙发上看动画片，看到我妈喊我吃饭",
+            "家里大扫除，我负责擦窗户，擦完才发现玻璃上留了一道水印",
+            "姥姥来家里带了一袋橘子，临走往我口袋里塞了二十块钱零花"
+        ],
+        "exam_before": [
+            "我把数学小测的错题翻了一遍，最后两道还是没看懂",
+            "我把历史时间线抄了两遍，合上本子还是记混了哪个在前头",
+            "我翻出两根黑笔想试试有没有油，结果划了半天都不出水",
+            "课本翻开第一页我就犯困，去洗了把脸回来，坐下还是困",
+            "错题本合上又打开，看哪道都觉得眼熟，遮住答案又不会了"
+        ],
+        "exam_after": [
+            "卷子发下来，我先把分数折起来压在本子底下，放学前才偷偷打开",
+            "我跟同桌对了两道选择题，她指的那道跟我涂的不一样",
+            "最后一道应用题我没写完就交了卷，出教室时手心里全是汗",
+            "这次比上次多了七分，我放学路上走去买了根烤肠奖励自己",
+            "老师讲评错题，我把做对的也重新听了一遍，有两道居然是蒙对的"
+        ],
+        "talk": [
+            "班主任叫我去办公室，我还以为要挨批，她先问我早饭吃了没有",
+            "作业好几天没交，我站在办公桌旁边，手指一直抠校服拉链头",
+            "老师要给我妈发消息，我站在边上看她一个字一个字打，越看越心虚",
+            "被叫去说上课传纸条的事，我低头认了，答应明天把题重新抄一遍",
+            "办公室空调开得很足，我进去先打了个哆嗦，老师说话倒不比平时凶"
+        ],
+        "mate": [
+            "借走我的橡皮，还回来时角上多了一个圆珠笔印",
+            "把她的练习本翻到背面给我看，上面画了一只小猫，胡须一边长一边短",
+            "下课拉着我去看走廊的光荣榜，说上面有个名字跟她表姐一模一样",
+            "发卡掉到我椅子底下，我弯腰捡起来递过去，她接的时候脸红了一下",
+            "问我借改正带，还回来时顺手帮我改掉了作业本上的两个错字"
+        ],
+        "mate_home": [
+            "在微信上问我要数学卷子拍到第几页了，她自己拍到第十页，漏了两题",
+            "给我发了一张她家猫瘫在沙发上的照片，说这猫比她还会享福",
+            "打电话来问我周末去不去图书馆写作业，说完她妈在旁边问她在跟谁讲",
+            "在几个人的小群里发了个表情包，底下一下冒出十几条，全是问作业的",
+            "打语音来问英语到底是默写还是抄写，我们俩翻了半天群通知才看明白"
+        ],
+        "teacher_talk": [
+            "在走廊上叫住我，问我上次听写错的几个单词回去看了没有",
+            "拦住我说昨天的作业怎么又没交，我这才想起本子还在家里茶几上",
+            "让我顺路帮她把一摞作文本抱到办公室，我抱到门口胳膊就酸了",
+            "走过来按了下我的作业本，说字得写工整点，不然阅卷老师看着费劲",
+            "在楼梯口碰见，她点点头说这次比上回有进步，我差点没反应过来是在夸我"
+        ],
+        "family": [
+            "打电话来问我这次小测考了多少，我说老师还没改完，对面顿了顿才说别糊弄她",
+            "晚上推门进来，让我把书桌收拾一下，说明天姥姥要来看我",
+            "在家长群看到春游通知，回来就问我到底要交多少钱，别不吭声",
+            "做了一盘糖醋排骨，盛饭的时候喊我去洗手，又说我最近瘦了",
+            "问我中午在学校到底吃饱没有，边说边往我碗里又夹了一块肉"
+        ],
+        "generic": [
+            "我下午为了借一把尺子绕到隔壁班门口，站了半天才发现人家也在上自习",
+            "一天下来没出什么大事，放学前整理书包时翻出一张没写名字的听写纸",
+            "放学前才想起来今天有美术课，颜料忘在家里鞋柜上了",
+            "课代表催交回执，我翻了书包三个夹层，最后在一摞卷子里把它找出来了",
+            "我在校门口等公交的时候看见同学骑车过去，朝他挥了下手，他差点捏闸捏歪"
+        ]
+    },
+    "college": {
+        "morning": [
+            "早八的闹钟按了三遍，我最后抓着书包冲出宿舍，路上还把鞋后跟踩塌了",
+            "我在食堂门口买了个煎饼，边啃边往教学楼走，酱蹭到了袖子口",
+            "我在教室后排坐下先掏豆浆，吸管戳了半天，塑料膜都没戳开",
+            "老师刚点名，我从后门溜进来，假装弯腰在找座位",
+            "舍友还睡着，我摸黑扎了下头发就出门，到楼下才发现两只袜子不是一个色",
+            "我提前十分钟到了教室，靠窗的位置还没人，摊开书先刷了会儿手机",
+            "出门太急没看电量，到教学楼才发现手机只剩一格，签到码还没扫出来"
+        ],
+        "weak": [
+            "我盯着课件的公式推导看了十分钟，老师一问还是摇了摇头",
+            "邻座手机在桌肚里亮着，我跟着瞟了两眼，再抬头黑板已经换了一整面",
+            "老师连着翻了十几页课件，我的笔记只抄下第一页标题",
+            "后排听不清，我摘下眼镜揉了揉鼻梁，干脆趴低了些",
+            "投影上的缩写每个字母都认识，连在一起就不知道在讲什么了",
+            "我拿笔撑着下巴点头，点着点着笔滚到了桌上，人倒是清醒了一点"
+        ],
+        "strong": [
+            "我提前占的第三排派上了用场，老师提问时把手举得挺直",
+            "之前没跟上的推导，今天顺着老师的话听下来，忽然通了",
+            "小组讨论时我随手写的那点思路，被老师拿去当例子讲了一遍",
+            "老师提了个不难的问题，我答完坐下，嘴角怎么压都压不住",
+            "我记的笔记正好撞上老师强调的重点，合上本子时还挺佩服自己"
+        ],
+        "flat": [
+            "老师在投影前讲得挺顺，我在备忘录里排周末吃什么",
+            "我听了半节，脑子只把开头几句收进去了",
+            "我刷了一眼课表，才发现这周又轮到我们组做汇报",
+            "邻座开了条窗缝，风把书页吹得哗啦响，我就盯着那页发了会儿呆",
+            "签到码扫完，笔记抄了半页，接下来一直在看投影右下角的页码"
+        ],
+        "big_break": [
+            "我从教学楼出来，顺路买了杯冰豆浆，站在操场边看人踢了会儿球",
+            "趁着人少我去驿站把三个快递取了，抱回宿舍时胳膊都在抖",
+            "交作业的路上碰见隔壁宿舍的人，站住聊了几分钟，再一看表差点迟到",
+            "大课间楼道挤得很，自动售货机前还排了四五个人，我等半天只买到一包饼干",
+            "我在操场看台上坐着晒太阳，手机里几条未读群消息来回点开，一条也没回"
+        ],
+        "brk": [
+            "我从教学楼侧门出去，在便利店买了瓶水和一包海盐饼干",
+            "我去洗手间洗了把脸，抬头发现刘海翘得不对劲，按了两下也没压下去",
+            "我趴在桌上眯了十分钟，醒来手臂压得发麻，校服袖子上还有一道褶",
+            "舍友发消息问我下课带不带饭，我回她一句正在排队，其实人还在教室",
+            "我走到楼梯间接了个电话，是快递员让我下楼取件，可我上节还有课",
+            "我坐在后排跟邻座分了一包纸巾，顺带听她吐槽刚才那节课的作业量"
+        ],
+        "lunch_good": [
+            "二食堂新窗口的番茄牛腩，肉给得不少，我把汤舀进饭里拌了拌，吃得挺香",
+            "我跟舍友拼了半只烤鸭，饼卷得歪歪扭扭，有一张还漏了底，蘸着酱也吃完了",
+            "饭卡里的钱刚好够点一份小炒肉，锅气足，辣椒我也挑着吃干净了",
+            "我去得晚，阿姨把锅里最后几块鸡翅全打给了我，还加了一勺土豆",
+            "我在校门口小店吃了碗牛肉面，老板居然还记得我不要香菜，端上来时特地说了句"
+        ],
+        "lunch_ok": [
+            "食堂一荤两素，米饭有点软，菜也咸了点，我就着水吃饱了",
+            "我在十个窗口前来回转了两趟，最后还是端着西红柿炒蛋找了个座",
+            "米饭不错，就是肉末茄子太油，我拿纸巾把餐盘边的油擦了擦才吃",
+            "排了二十分钟队，菜都温了，配着汤吃完也没觉得不好，就是站得腿酸",
+            "我跟拼桌的人谁也不认识，各自边吃边看手机，筷子都没碰着对方的盘子"
+        ],
+        "lunch_bad": [
+            "窗口那份炒藕片外面裹着厚油，底下还浸着一层红油，我吃了两片就腻住了",
+            "红烧肉咸得发苦，瘦肉又柴又干，我喝了半杯水才把嘴里的咽下去",
+            "米饭煮得夹生，咬开中间还是硬的，我只好拿去泡汤，泡了半天还是硌牙",
+            "炸鸡柳端上来外皮已经不脆了，面衣比肉还厚，咬开里面也没热透",
+            "花菜炒得发黄，盘底一层油汤，凉了以后糊在盘子上，看着就没胃口",
+            "青椒肉丝全是盐味，青椒生得发脆，肉丝嚼不烂，我扒了两口白饭就走了"
+        ],
+        "noon": [
+            "午饭后我回宿舍躺了一会儿，拉上床帘，没刷两分钟手机就睡着了",
+            "我在图书馆趴了半小时，醒来发现嘴角的口水蹭到袖口上了",
+            "我没回宿舍，靠在教室椅背上闭着眼，走廊里一直有人说话，也没睡踏实",
+            "我把闹钟定在下午一点，结果按掉以后又睡到一点半，醒来额头上全是压痕",
+            "午后我晒着太阳往回走，手里拎着刚取的快递，走到宿舍才想起来还没拆"
+        ],
+        "pe": [
+            "体育课选的是羽毛球，我打了半场就一直在捡球，弯腰捡得腰都酸了",
+            "老师让绕操场慢跑，我跑完两圈腿就发沉，后面半圈索性跟着几个掉队的走",
+            "体育课测仰卧起坐，帮我按脚的同学数到一半忘了数，我撑起来又躺回去重做",
+            "老师教了一套拉伸动作，隔壁同学比我还慢半拍，我们俩对视一眼都没忍住笑",
+            "篮球课分组打半场，我负责发球，投了三次才进一个，还是砸到篮筐弹进去的"
+        ],
+        "evening": [
+            "晚课的教室只坐了前半截，老师讲到一半，我低头回了条消息，再抬头已经翻页了",
+            "图书馆四楼靠窗还有个空位，我摊开作业写到十点，闭馆前才把书胡乱塞进包里",
+            "我晚上没课，洗澡前把攒了三天的袜子洗了，晾在阳台上一排，看着还挺壮观",
+            "宿舍里各干各的，有人赶报告，有人戴着耳机刷剧，我啃着苹果背单词，背着背着就听起剧里的台词",
+            "我从实验楼出来，天已经黑透了，食堂只剩夜宵窗口还亮着，我买了根热玉米边走边啃",
+            "自习室闭馆前十分钟，大家突然都开始收书包，拉链声响成一片，我也跟着收拾起来了"
+        ],
+        "dorm": [
+            "宿舍熄灯后还在聊，上铺说食堂的葱油拌面涨了价，全屋一下来了精神",
+            "舍友在阳台收衣服，我提醒她外面飘雨了，她回头说了声谢啦，抱着衣服往屋里跑",
+            "对床点了一份烤冷面，香味飘过来，我们三个轮流下去夹了一口，最后她连汤都没剩",
+            "热水器今天水压不行，第一个洗完的人出来就喊，后面两个自己掂量着办",
+            "周六上午没人起床，外卖到了还是让隔壁宿舍帮忙拿的，回来放在桌上都凉了",
+            "我洗漱回来发现拖鞋被踢到了床底下，趴下去够了半天，指尖只差一点",
+            "我洗完澡端盆去走廊晾毛巾，碰见隔壁寝室的人在洗衣机前排队，她手里还捧着半袋薯片"
+        ],
+        "night": [
+            "宿舍早熄了灯，我躲在被子里刷课表，才发现周三排得满满当当",
+            "对床的台灯还亮着，她在赶明早要交的作业，我翻了个身还是睡不着",
+            "楼下外卖柜的提示音响了一下，我们全屋都听见了，对床小声问了句谁点的",
+            "我洗完澡头发没干，坐在床边吹头发，舍友已经先睡了，我只好把风量调到最小",
+            "关了灯我还在想下午小组作业的分工，越想越精神，摸过手机又看了一眼群消息"
+        ],
+        "weekend": [
+            "周六我一觉睡到中午，起来把攒了几天的衣服丢进洗衣机，再点了一份外卖",
+            "我跟舍友去校门口转了转，买了点水果，回来路上又顺手带了两根烤肠",
+            "我去图书馆坐了一下午，其实写了半页就一直在看窗外的人打羽毛球",
+            "我接了个发传单的兼职，站了一天，晚上回宿舍腿都抬不起来",
+            "我跟同学约了去公园，刚走到门口她发现学生证落宿舍了，又陪她回去拿",
+            "我大扫除把床单被罩全拆下来洗了，阳台晒得满满当当，晚上收回来闻着有太阳味"
+        ],
+        "exam_before": [
+            "期末周的图书馆连楼梯口都有人背书，我绕了两层才找到一个空插座位",
+            "明早要考高数，公式抄了一整页便利贴，我越看越觉得记不住",
+            "我复习到半夜，室友问要不要一起点杯热豆浆，我说来一杯，加糖的那种",
+            "我翻老师划的重点，发现整整一章都还没看完，先去泡了包面压压惊",
+            "我把闹钟定到早上七点，结果闭上眼脑子里全是老师说的重点，翻来覆去睡不踏实"
+        ],
+        "exam_after": [
+            "我刚出考场就有人凑过来对答案，我假装没听见，低头往食堂走",
+            "查分的时候网页一直在转圈，成绩出来我又盯着绩点看了两遍",
+            "我考完回宿舍把书一合，跟舍友商量着晚上出去吃顿好的",
+            "最后一道大题我没来得及写完，交卷时连笔盖都忘了扣",
+            "成绩比预想的高，我给家里发了条消息，最后只打了还行两个字"
+        ],
+        "talk": [
+            "辅导员叫我去办公室，我还以为出了什么事，她先问我最近课表和住宿有没有问题",
+            "期中作业晚交，老师把我叫去办公室，我站着解释了十分钟，她一边听一边转笔",
+            "导师把我论文上的批注标得满页红，指着一处问我这个数据到底从哪来的",
+            "社团活动结束，负责报销的老师叫住我，让我把缺的那张发票尽快补上",
+            "老师在办公室说我最近缺了两次课，我盯着她桌上的保温杯，把原因一句一句说完了"
+        ],
+        "mate": [
+            "小组作业分工时把最麻烦的问卷全推给我，我当场跟她讨价还价，最后多分了三页PPT",
+            "上课忘带笔，朝我推过来两支让我挑，一支按动的一支拔帽的，我都想留着",
+            "听说我没吃早饭，从书包侧袋里摸出个面包拍到我桌上，说是昨天买多了一个",
+            "在群里问谁在图书馆，回了一句要带饭，底下瞬间冒出五个人报菜名",
+            "下课后突然想起充电宝还在教室，她拉着我抓阄，结果我抽到了回去拿的那张",
+            "她抢到了选修课最后一个名额，截图发给我看，我回了十几个柠檬的表情"
+        ],
+        "mate_home": [
+            "在微信上问我明天有没有组会，她自己把通知上的时间记岔了一个小时",
+            "打视频过来，聊着聊着发现彼此宿舍都乱得差不多，非让我把镜头转一圈给她检查",
+            "在群里发消息问谁先回宿舍，能不能顺手帮她把快递带上去",
+            "过来敲门借充电器，顺便坐下来聊了半小时，临走才想起来充电线是她自己忘带的",
+            "半夜发来一张表情包，说是她妈刚发给她的，下面还跟了一句早点睡"
+        ],
+        "teacher_talk": [
+            "在走廊上叫住我，问我上次随堂测哪道题没搞懂",
+            "发消息让我去办公室拿批好的作业，还说有不明白的随时去问",
+            "在楼梯口碰见我，先问了这学期的选课有没有冲突",
+            "路过我旁边看了一眼屏幕上的表格，让我把公式列重拉一下，说这一列串了",
+            "我下课后去问问题，她拿起我的笔在草稿纸上画了张图，边画边让我自己算下一步"
+        ],
+        "family": [
+            "打电话来问我这学期食堂吃得惯不惯，说着问我钱够不够花",
+            "给我寄来一箱橘子，让我分给室友，还说别舍不得，放坏了就不甜了",
+            "问我周末回不回去，说炖了排骨，赶不上回家就让她冻起来等我下次吃",
+            "在微信上问我怎么半天不回消息，我说刚才在上课，她回了个哦，又问我吃晚饭没有",
+            "跟我打视频，镜头对着宿舍转了一圈，她第一句话是桌上那几件衣服赶紧收了"
+        ],
+        "generic": [
+            "我去快递站拿了个包裹，拆开才想起是很久以前随手拼单买的手机支架",
+            "傍晚没课，我绕学校后街走了一圈，买了根烤玉米，边走边吹手指",
+            "我回宿舍才发现钥匙落在教室，只好在群里问还有没有人走得晚",
+            "我下午本来要去取快递，结果在食堂碰见同学，站着聊到天都快黑了",
+            "我扔衣服前发现洗衣卡余额不够，只好先去充了钱，又折回宿舍拿洗衣液",
+            "晚上回宿舍发现门被风带上了，室友还没回来，我坐在楼道里的小板凳上等了半小时"
+        ]
+    }
 }
 
 
@@ -641,43 +992,100 @@ TEMPLATES = (
 )
 
 
+# 两种非高中基线的单句模板：每个池本身已经是可以独立成立的短句，
+# 这里只负责补标点/科目场合，不再套空壳。
+_STAGE_TEMPLATES = {
+    "junior": (
+        _t("junior.morning_read", "morning_read", "{morning}。", (("morning", "morning"),)),
+        _t("junior.class_weak", "class_weak", "{subject_class}上，{weak}。", (("subject_class", "subject_class"), ("weak", "weak"))),
+        _t("junior.class_strong", "class_strong", "{subject_class}上，{strong}。", (("subject_class", "subject_class"), ("strong", "strong"))),
+        _t("junior.class_flat", "class_flat", "{subject_class}上，{flat}。", (("subject_class", "subject_class"), ("flat", "flat"))),
+        _t("junior.big_break", "big_break", "{big_break}。", (("big_break", "big_break"),)),
+        _t("junior.break", "break", "{brk}。", (("brk", "brk"),)),
+        _t("junior.lunch_good", "lunch_good", "{lunch_good}。", (("lunch_good", "lunch_good"),)),
+        _t("junior.lunch_ok", "lunch_ok", "{lunch_ok}。", (("lunch_ok", "lunch_ok"),)),
+        _t("junior.lunch_bad", "lunch_bad", "{lunch_bad}。", (("lunch_bad", "lunch_bad"),)),
+        _t("junior.noon_rest", "noon_rest", "{noon}。", (("noon", "noon"),)),
+        _t("junior.pe", "pe", "{pe}。", (("pe", "pe"),)),
+        _t("junior.evening_study", "evening_study", "{evening}。", (("evening", "evening"),)),
+        _t("junior.dorm_talk", "dorm_talk", "{dorm}。", (("dorm", "dorm"),)),
+        _t("junior.late_night", "late_night", "{night}。", (("night", "night"),)),
+        _t("junior.weekend", "weekend", "{weekend}。", (("weekend", "weekend"),)),
+        _t("junior.exam_before", "exam_before", "{exam_before}。", (("exam_before", "exam_before"),)),
+        _t("junior.exam_after", "exam_after", "{exam_after}。", (("exam_after", "exam_after"),)),
+        _t("junior.talked", "talked", "{talk}。", (("talk", "talk"),)),
+        _t("junior.social_classmate", "social_classmate", "{who}{mate}。", (("who", "who"), ("mate", "mate"))),
+        _t("junior.social_classmate_home", "social_classmate_home", "{who}{mate_home}。", (("who", "who"), ("mate_home", "mate_home"))),
+        _t("junior.social_teacher", "social_teacher", "{who}{teacher_talk}。", (("who", "who"), ("teacher_talk", "teacher_talk"))),
+        _t("junior.social_family", "social_family", "{who}{family}。", (("who", "who"), ("family", "family"))),
+        _t("junior.generic", "generic", "{generic}。", (("generic", "generic"),)),
+    ),
+    "college": (
+        _t("college.morning_read", "morning_read", "{morning}。", (("morning", "morning"),)),
+        _t("college.class_weak", "class_weak", "{subject_class}上，{weak}。", (("subject_class", "subject_class"), ("weak", "weak"))),
+        _t("college.class_strong", "class_strong", "{subject_class}上，{strong}。", (("subject_class", "subject_class"), ("strong", "strong"))),
+        _t("college.class_flat", "class_flat", "{subject_class}上，{flat}。", (("subject_class", "subject_class"), ("flat", "flat"))),
+        _t("college.big_break", "big_break", "{big_break}。", (("big_break", "big_break"),)),
+        _t("college.break", "break", "{brk}。", (("brk", "brk"),)),
+        _t("college.lunch_good", "lunch_good", "{lunch_good}。", (("lunch_good", "lunch_good"),)),
+        _t("college.lunch_ok", "lunch_ok", "{lunch_ok}。", (("lunch_ok", "lunch_ok"),)),
+        _t("college.lunch_bad", "lunch_bad", "{lunch_bad}。", (("lunch_bad", "lunch_bad"),)),
+        _t("college.noon_rest", "noon_rest", "{noon}。", (("noon", "noon"),)),
+        _t("college.pe", "pe", "{pe}。", (("pe", "pe"),)),
+        _t("college.evening_study", "evening_study", "{evening}。", (("evening", "evening"),)),
+        _t("college.dorm_talk", "dorm_talk", "{dorm}。", (("dorm", "dorm"),)),
+        _t("college.late_night", "late_night", "{night}。", (("night", "night"),)),
+        _t("college.weekend", "weekend", "{weekend}。", (("weekend", "weekend"),)),
+        _t("college.exam_before", "exam_before", "{exam_before}。", (("exam_before", "exam_before"),)),
+        _t("college.exam_after", "exam_after", "{exam_after}。", (("exam_after", "exam_after"),)),
+        _t("college.talked", "talked", "{talk}。", (("talk", "talk"),)),
+        _t("college.social_classmate", "social_classmate", "{who}{mate}。", (("who", "who"), ("mate", "mate"))),
+        _t("college.social_classmate_home", "social_classmate_home", "{who}{mate_home}。", (("who", "who"), ("mate_home", "mate_home"))),
+        _t("college.social_teacher", "social_teacher", "{who}{teacher_talk}。", (("who", "who"), ("teacher_talk", "teacher_talk"))),
+        _t("college.social_family", "social_family", "{who}{family}。", (("who", "who"), ("family", "family"))),
+        _t("college.generic", "generic", "{generic}。", (("generic", "generic"),)),
+    ),
+}
+
+
 # ================================================================ 四、细节池注册表
 # 每个池是 ctx -> 候选串。只有需要看维度（科目 / 人物）的池才写成函数，
 # 其余包一层常量闭包 —— 统一签名，方便校验器逐条探测。
 
-def _const(items: Sequence[str]) -> Callable[["_Ctx"], tuple[str, ...]]:
+def _const(items: Sequence[str], pool_name: str = "") -> Callable[["_Ctx"], tuple[str, ...]]:
     frozen = tuple(items)
 
-    def _fn(_ctx: "_Ctx") -> tuple[str, ...]:
-        return frozen
+    def _fn(ctx: "_Ctx") -> tuple[str, ...]:
+        staged = _STAGE_POOLS.get(getattr(ctx, "stage", "senior"), {}).get(pool_name)
+        return tuple(staged) if staged else frozen
 
     return _fn
 
 
 POOLS = {
-    "morning": _const(MORNING),
-    "weak": _const(WEAK),
-    "strong": _const(STRONG),
-    "flat": _const(FLAT),
-    "big_break": _const(BIG_BREAK),
-    "brk": _const(BREAK),
-    "lunch_good": _const(LUNCH_GOOD),
-    "lunch_ok": _const(LUNCH_OK),
-    "lunch_bad": _const(LUNCH_BAD),
-    "noon": _const(NOON),
-    "pe": _const(PE),
-    "evening": _const(EVENING),
-    "dorm": _const(DORM),
-    "night": _const(NIGHT),
-    "weekend": _const(WEEKEND),
-    "exam_before": _const(EXAM_BEFORE),
-    "exam_after": _const(EXAM_AFTER),
-    "talk": _const(TALK),
-    "mate": _const(MATE),
-    "mate_home": _const(MATE_HOME),
-    "teacher_talk": _const(TEACHER_TALK),
-    "family": _const(FAMILY),
-    "generic": _const(GENERIC),
+    "morning": _const(MORNING, "morning"),
+    "weak": _const(WEAK, "weak"),
+    "strong": _const(STRONG, "strong"),
+    "flat": _const(FLAT, "flat"),
+    "big_break": _const(BIG_BREAK, "big_break"),
+    "brk": _const(BREAK, "brk"),
+    "lunch_good": _const(LUNCH_GOOD, "lunch_good"),
+    "lunch_ok": _const(LUNCH_OK, "lunch_ok"),
+    "lunch_bad": _const(LUNCH_BAD, "lunch_bad"),
+    "noon": _const(NOON, "noon"),
+    "pe": _const(PE, "pe"),
+    "evening": _const(EVENING, "evening"),
+    "dorm": _const(DORM, "dorm"),
+    "night": _const(NIGHT, "night"),
+    "weekend": _const(WEEKEND, "weekend"),
+    "exam_before": _const(EXAM_BEFORE, "exam_before"),
+    "exam_after": _const(EXAM_AFTER, "exam_after"),
+    "talk": _const(TALK, "talk"),
+    "mate": _const(MATE, "mate"),
+    "mate_home": _const(MATE_HOME, "mate_home"),
+    "teacher_talk": _const(TEACHER_TALK, "teacher_talk"),
+    "family": _const(FAMILY, "family"),
+    "generic": _const(GENERIC, "generic"),
     # 维度相关：科目
     "subject_class": lambda c: ((c.subject + "课") if c.subject else "自习课",),
     # 维度相关：科目 -> 教师习惯（串味的重灾区，只认本课老师的习惯）
@@ -737,6 +1145,46 @@ def reset_history() -> None:
     DEFAULT_HISTORY.reset()
 
 
+# 学段只参与选词，不改事件事实、场景或社交对象。解析顺序固定，脏值继续往下找。
+_STAGE_ALIASES = {
+    "junior": "junior", "middle": "junior", "middle_school": "junior",
+    "junior_high": "junior", "初中": "junior",
+    "senior": "senior", "high_school": "senior", "senior_high": "senior", "高中": "senior",
+    "college": "college", "university": "college", "undergrad": "college",
+    "university_student": "college", "大学": "college", "大学生": "college",
+}
+
+
+def resolve_stage(state: Any = None, ev: Any = None) -> str:
+    """学生学段：evolution 的显式学段优先，其次 career/meta，最后事件提示。"""
+    def known(value: Any) -> str | None:
+        if not isinstance(value, str):
+            return None
+        return _STAGE_ALIASES.get(value.strip().lower())
+
+    # evolution 是显式成长状态，career/meta 是宿主原有学段配置。
+    explicit = _get(state, "evolution", "student_stage", "stage")
+    if known(explicit):
+        return known(explicit) or "senior"
+
+    event_stage = known(_meta_of(ev).get("stage"))
+    for owner, key in ((_get(state, "career"), "stage"), (_get(state, "meta"), "stage")):
+        raw = _get(owner, key)
+        stage = known(raw)
+        if not stage:
+            continue
+        # WorldState 的 career.stage / meta.stage 出厂都填 senior，并不是用户选择。
+        # 事件明确带初中/大学提示时，把这种未配置的 dataclass 默认值当作缺省。
+        if (raw == "senior" and event_stage and event_stage != "senior"
+                and not isinstance(owner, Mapping)):
+            continue
+        return stage
+
+    if event_stage:
+        return event_stage
+    return "senior"
+
+
 # ================================================================ 六、上下文
 @dataclass(frozen=True)
 class _Ctx:
@@ -753,6 +1201,7 @@ class _Ctx:
     money: float = 420.0
     valence: float = 0.0
     rank: int = 0
+    stage: str = "senior"           # junior / senior / college
 
 
 def _get(obj: Any, *path: str, default: Any = None) -> Any:
@@ -831,6 +1280,7 @@ def _base_ctx(ev: Any, state: Any) -> _Ctx:
         money=_num(_get(needs, "money", default=_get(state, "money")), 420.0),
         valence=_num(getattr(ev, "valence", 0.0), 0.0),
         rank=int(_num(meta.get("rank"), 0)),
+        stage=resolve_stage(state, ev),
     )
 
 
@@ -1190,13 +1640,20 @@ def _tpl_weight(tpl: Template, ctx: _Ctx) -> float:
     return w
 
 
+def _templates_for(stage: str) -> tuple[Template, ...]:
+    """高中沿用原来的多壳模板，初中/大学用各自单句，不从高中学段套话。"""
+    if stage == "senior":
+        return TEMPLATES
+    return _STAGE_TEMPLATES.get(stage, TEMPLATES)
+
+
 def _pick_template(scene: str, ctx: _Ctx, r: random.Random,
                    hist: History) -> Template | None:
-    pool = [t for t in TEMPLATES if t.scene == scene]
+    pool = [t for t in _templates_for(ctx.stage) if t.scene == scene]
     if not pool:
         return None
     cands = [t for t in pool if _tpl_applicable(t, ctx)] or pool
-    key = "tpl:" + scene
+    key = "tpl:" + ctx.stage + ":" + scene
     fresh_ids = set(hist.fresh(key, [t.id for t in cands]))
     picked_pool = [t for t in cands if t.id in fresh_ids] or cands
     pairs = [(t, _tpl_weight(t, ctx)) for t in picked_pool]
@@ -1218,7 +1675,7 @@ def _pick_detail(pool_name: str, ctx: _Ctx, r: random.Random, hist: History) -> 
         return ""
     if not items:
         return ""
-    key = "pool:" + pool_name + ":" + (ctx.subject or "-")
+    key = "pool:" + ctx.stage + ":" + pool_name + ":" + (ctx.subject or "-")
     fresh = hist.fresh(key, items)
     if not fresh:
         return ""
@@ -1359,12 +1816,12 @@ _PROBE_BASES = (
 )
 
 
-def _probe_ctxs(scene: str) -> list[_Ctx]:
+def _probe_ctxs(scene: str, stage: str = "senior") -> list[_Ctx]:
     out = []
     for subj in _PROBE_SUBJECTS:
         for tags in _PROBE_TAGSETS:
             for base in _PROBE_BASES:
-                out.append(replace(base, scene=scene, subject=subj,
+                out.append(replace(base, scene=scene, subject=subj, stage=stage,
                                    actor="同桌", teacher="老师", tags=tags))
     return out
 
@@ -1432,4 +1889,53 @@ def validate_templates() -> list[str]:
                     problems.append("池 " + pool_name + " 在 科目=" +
                                     (ctx.subject or "-") + " 下是空的")
                     break
+    # 初中/大学模板也逐个探测：id、占位、池白名单、适用性和非空。
+    for stage, templates in _STAGE_TEMPLATES.items():
+        stage_ids = set()
+        stage_pools = set()
+        for tpl in templates:
+            if tpl.id in stage_ids:
+                problems.append("模板 id 重复：" + tpl.id)
+            stage_ids.add(tpl.id)
+            if tpl.scene not in SCENE_POOLS:
+                problems.append(tpl.id + "：未知场景 " + tpl.scene)
+                continue
+            if "！" in tpl.text or "!" in tpl.text:
+                problems.append(tpl.id + "：模板里有感叹号（文风规则）")
+            declared = [tok for tok, _p in tpl.slots]
+            if len(declared) != len(set(declared)):
+                problems.append(tpl.id + "：slots 里有重复占位")
+            referenced = set(_TOKEN_RE.findall(tpl.text))
+            for tok in referenced - set(declared):
+                problems.append(tpl.id + "：占位 " + tok + " 没有声明池")
+            for tok in set(declared) - referenced:
+                problems.append(tpl.id + "：声明了 " + tok + " 但模板里没用到")
+            for _tok, pool_name in tpl.slots:
+                if pool_name not in POOLS:
+                    problems.append(tpl.id + "：未知细节池 " + pool_name)
+                elif pool_name not in SCENE_POOLS[tpl.scene]:
+                    problems.append(tpl.id + "：池 " + pool_name + " 不在场景白名单里")
+                stage_pools.add(pool_name)
+        for scene in SCENES:
+            ctxs = _probe_ctxs(scene, stage)
+            scene_templates = [t for t in templates if t.scene == scene]
+            if not scene_templates:
+                problems.append(stage + " 缺少场景模板：" + scene)
+            for tpl in scene_templates:
+                if any(_tpl_applicable(tpl, c) for c in ctxs):
+                    continue
+                problems.append(tpl.id + "：没有任何上下文能命中它")
+            for pool_name in (SCENE_POOLS[scene] & stage_pools):
+                fn = POOLS.get(pool_name)
+                if fn is None:
+                    continue
+                for ctx in ctxs[:1]:
+                    try:
+                        items = [x for x in fn(ctx) if isinstance(x, str) and x.strip()]
+                    except Exception as exc:  # noqa: BLE001
+                        problems.append("池 " + pool_name + " 抛异常：" + str(exc))
+                        break
+                    if not items:
+                        problems.append("池 " + pool_name + " 在学段 " + stage + " 下是空的")
+                        break
     return problems

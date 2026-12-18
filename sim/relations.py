@@ -145,35 +145,65 @@ USER_SPEC: Dict[str, Any] = {
 _INTERACTIONS: Tuple[Dict[str, Any], ...] = (
     {"key": "borrow_homework", "roles": ("同桌", "班长", "死党"), "w": 1.6,
      "valence": 0.10, "debt": 0.10, "closeness": 0.02,
-     "texts": ("找{n}借了作业抄", "{n}把作业推过来让我对着改"),
+     "texts": ("{n}把作业本推过来，又用手压住一半：「改两道就行，别连错的地方都一样。」",
+               "我朝{n}伸手要作业，{n}头都没抬，把本子从桌肚底下顺了过来。",
+               "课代表催作业催到第三排，{n}把本子往我这边一推：「快点，被老班看见我也完蛋。」"),
      # 在家只能隔着手机问，不能「推过来」
-     "home_texts": ("找{n}要了作业的照片，照着抄了一遍",
-                    "{n}把答案拍过来，我自己对着改")},
+     "home_texts": ("找{n}要了作业的照片，抄到第三题发现{g}把中间的步骤拍糊了，只能连蒙带猜。",
+                    "{n}把答案拍过来，后面跟了一句：「最后一道我也编的，你别全信。」",
+                    "跟{n}说练习册忘带回家了，{n}很快拍了张照片，还先发来一个我明天要挨骂的表情包。")},
     {"key": "lend_money", "roles": ("死党", "同桌"), "w": 0.8,
      "valence": 0.05, "debt": 0.18, "money": 20.0, "mood": 0.03,
-     "texts": ("{n}借我二十块，说下周还", "跟{n}借了二十块买练习册"),
-     "home_texts": ("{n}转账过来二十块，说下周还", "{n}发红包过来，说买练习册不够再讲")},
+     "texts": ("{n}从笔袋夹层摸出二十块塞过来：「先拿着，下周发了零花钱再还。」",
+               "我买练习册还差二十，话还没说完，{n}已经把一张皱巴巴的票子拍在柜台上。",
+               "小卖部结账时差二十，{n}替我把钱付了：「利息是一根烤肠，今天就要。」"),
+     "home_texts": ("{n}发来个红包，我点开一看二十块，底下消息跟着弹出来：「买练习册的，别拿去买奶茶。」",
+                    "{n}转账过来二十块，备注写了四个字：‘买书，记得还。’")},
     {"key": "help_out", "roles": ("同桌", "班长", "死党", "食堂阿姨"), "w": 1.2,
      "valence": 0.15, "debt": -0.08, "closeness": 0.03, "mood": 0.04,
-     "texts": ("帮{n}带了一份饭", "{n}有事，替{g}值了一次日"),
-     "home_texts": ("帮{n}把作业拍了一遍", "{n}有事，我替{g}在群里说了一声")},
+     "texts": ("帮{n}带了一份饭，{n}接过餐盘第一句是：「鸡腿没偷吃吧？」",
+               "{n}被老师叫去办公室，我替{g}把黑板擦了，粉笔灰落了一袖口。",
+               "{n}值日扫到一半肚子疼，我把扫把接过来：「去厕所，剩下的我来。」"),
+     "home_texts": ("{n}说作业忘带回去了，我把拍好的笔记一张张发过去，最后一张故意留了个角没拍全。",
+                    "{n}在群里被人追问怎么没做值日，我回了一句：‘{g}今天扫地扫到低血糖。’其实{g}只是去打饭了。")},
     {"key": "chat", "roles": None, "w": 2.4,
      "valence": 0.12, "closeness": 0.02, "mood": 0.05,
      # 不写「课间」：这条可能在放学后/周末（在家）触发，写死就穿帮了
-     "texts": ("跟{n}闲扯了几句", "{n}过来说了两句话"),
-     "home_texts": ("跟{n}在微信上聊了几句", "{n}发消息过来，聊到忘了时间")},
+     "texts": ("{n}戳了戳我胳膊，让我看她新换的头像，结果是刚才偷拍我打哈欠的那张。",
+               "{n}问我中午吃什么，我说随便，结果我们对着三个窗口从头转到尾。",
+               "老师让大家安静，{n}憋了半分钟，用笔帽敲桌子，敲的正好是下课铃的节奏。",
+               "{n}神神秘秘让我伸手，我还以为有糖，结果被塞了一小团刚用完的橡皮屑。",
+               "{n}把课本立起来，上面贴着一张画了鬼脸的便利贴，我差点笑出声。",
+               "{n}非要给我看手相，捏着我的手指头看了半天，说我这周命里缺一顿火锅。"),
+     "home_texts": ("{n}发来一张刚拍的晚饭照片，我回了个流口水，{n}说：‘馋着吧，就给你看看。’",
+                    "跟{n}在微信上聊了两句，越聊越离谱，{n}最后发来一个丑到我不知道怎么回的表情包，我反手存了。",
+                    "{n}发消息来问我今天怎么样，我回：‘还活着。’{n}秒回：‘那就算赢了。’")},
     {"key": "favored", "roles": ("班主任", "妈妈"), "w": 1.0,
      "valence": 0.22, "favor": 0.08, "closeness": 0.02, "mood": 0.05,
-     "texts": ("{n}在别人面前夸了我一句", "{n}说这次比上次有进步")},
+     "texts": ("{n}举着我那张只写对一半的练习册问这是谁做的，听我说完，{n}说了句：「比抄来的强。」",
+               "{n}在走廊叫住我，把一袋橘子塞过来：「别在教室剥，味儿太大。」",
+               "我在客厅听见{n}跟人说我最近写字变工整了，挂了电话却只问我晚饭够不够吃。",
+               "{n}翻到作业本上我多订正的那道题，在旁边画了个歪歪扭扭的星，又划掉，改成了「可以」。",
+               "{n}本来绷着脸念卫生扣分名单，念到我忽然停了一下：「你桌子底下那团纸是我掉的，不算你的。」")},
     {"key": "compared", "roles": ("班长", "班主任", "妈妈", "隔壁班同学"), "w": 1.2,
      "valence": -0.30, "grudge": 0.06, "closeness": -0.02, "stress": 0.05,
-     "texts": ("{n}又拿我跟别人比", "{n}说你看人家怎么怎么样")},
+     "texts": ("课间发零食的时候，{n}忽然提起隔壁班有人在竞赛拿了奖，话题绕了半圈又回到我上次那几分。",
+               "我刚说这次物理有两道题不会，{n}立刻接了一句：「有的人上课睡觉还能及格呢。」",
+               "有人夸我这次黑板报画得不错，{n}在旁边补了一句：‘她那点心思全花在画画上了。’"),
+     "home_texts": ("{n}一边削苹果一边说楼上谁谁又考了多少，苹果削得特别薄，我知道这话还没说完。",
+                    "{n}问我这周五六张卷子写完没有，又补了一句：‘不是我要催，是群里都发成绩单了。’",
+                    "{n}刷着手机突然念出邻居家孩子的分数，念完也没抬头，只把茶几上的果盘往我这边推了推。")},
     {"key": "betrayed", "roles": ("同桌", "死党", "班长"), "w": 0.35,
      "valence": -0.50, "grudge": 0.12, "closeness": -0.08, "stress": 0.08,
-     "texts": ("{n}把我说的话传出去了", "{n}出事的时候把责任推到我身上")},
+     "texts": ("我小声跟{n}说怕被老师点名，不到下课，后排已经有人学着我刚才的语气笑了。",
+               "老师问是谁把后排桌子挪歪的，{n}抬手指了指我，我明明看见{g}刚才自己拿脚在踢。",
+               "跟{n}吐槽了一句作业多，转头班主任就找我聊学习状态，原话一个标点都没改。",
+               "{n}借了我的订正本，还回来时夹在里头的小纸条不见了，下午班会上被原封不动念了出来。")},
     {"key": "asked_score", "roles": ("妈妈", "班主任"), "w": 0.9,
      "valence": -0.15, "stress": 0.05, "grudge": 0.02,
-     "texts": ("{n}打电话来问最近成绩", "{n}问了一句月考怎么样")},
+     "texts": ("{n}打电话来，先问吃饭没有，绕了两句还是问到最近考得怎么样。",
+               "出分那天，{n}发来一条消息：「多少？」我盯着那两个字看了半天，回了个表情。",
+               "{n}看见我卷子上的红叉，眉头先皱起来，最后只说了句：‘晚上想吃什么？’")},
 )
 
 #: 跟「用户」的互动：只有用户这一条会触发。没有暧昧、没有肢体，全是说话。
@@ -182,18 +212,21 @@ _INTERACTIONS: Tuple[Dict[str, Any], ...] = (
 _USER_INTERACTIONS: Tuple[Dict[str, Any], ...] = (
     {"key": "user_chat", "roles": (ROLE_USER,), "w": 2.6,
      "valence": 0.20, "closeness": 0.015, "mood": 0.06,
-     "texts": ("{n}问我今天怎么样，我说还行", "跟{n}说了两句，一天里最松的一会儿",
-               "熄灯前跟{n}聊了几句，说完才想起作业还没写完")},
+     "texts": ("碰到件好笑的事，我第一反应是拍下来发给{n}，又怕太吵，在输入框里留了个草稿。",
+               "睡前翻了翻和{n}的聊天记录，停在某个表情包上来回看了两遍，自己也没忍住笑。",
+               "{n}问我今天怎么样，我打了半屏又删掉，最后发了句：‘还行，有件破事等会儿跟你讲。’")},
     {"key": "user_praise", "roles": (ROLE_USER,), "w": 1.5,
      "valence": 0.32, "favor": 0.05, "closeness": 0.02, "mood": 0.08,
-     "texts": ("{n}夸了我一句，我嘴上说没有，心里挺高兴",
-               "{n}说我这阵子比自己想的有进步")},
+     "texts": ("被{n}夸了一句，我回了个‘少来’，手机扣在桌上又翻过来看了一遍。",
+               "{n}说我最近总算干了点正事，我嘴上反驳，心里那点得意没藏住。")},
     {"key": "user_comfort", "roles": (ROLE_USER,), "w": 1.1,
      "valence": 0.26, "closeness": 0.02, "mood": 0.07, "stress": -0.03,
-     "texts": ("{n}说考差了也没关系，下次再来", "{n}让我别跟自己较劲，我嗯了一声")},
+     "texts": ("{n}说考砸了天又没塌，我嘴硬说本来就知道，转头把那张卷子塞到了抽屉最底下。",
+               "{n}让我别老盯着分数，我嗯了一声，又补了一句‘下次万一呢’，说完自己先笑了。")},
     {"key": "user_ask_score", "roles": (ROLE_USER,), "w": 0.9,
      "valence": -0.12, "stress": 0.02, "closeness": 0.01,
-     "texts": ("{n}问月考多少分，我说完就没再说话", "{n}问起考试，我把卷子折起来塞进抽屉")},
+     "texts": ("{n}问起考试，我把卷子折成四折塞进抽屉：‘先让我吃完这口饭。’",
+               "被{n}问到分，我先报了个‘还行’，后来才发现我们俩说的根本不是同一科。")},
 )
 
 #: 负面互动（可能触发冲突升级）
@@ -209,6 +242,105 @@ _LEVEL_TEXT: Dict[int, Tuple[str, float]] = {
     3: ("跟{n}把话摊开了，当场吵了一架", -0.75),
 }
 
+
+# 固定角色有自己的生活口吻；不让同一句“看手相/塞零食”轮到妈妈或班主任来说。
+_ROLE_TEXTS: Dict[Tuple[str, str], Tuple[str, ...]] = {
+    ("妈妈", "chat"): (
+        "妈妈端着刚切好的苹果在门口探了个头：‘吃完把盘子送出来，别又搁桌角。’",
+        "妈妈在厨房喊我全名，我鞋都没穿好就跑过去，她指着够不着的柜门：‘没事，来垫个脚。’",
+        "给妈妈发消息说晚点吃，她回了条语音，前半段在跟锅铲抢声音，最后只听清一句：‘给你留了菜。’",
+    ),
+    ("妈妈", "favored"): (
+        "妈妈把我扔在椅背上的外套抖开挂好，嘴上念着‘多大的人了’，兜里却塞了两颗我爱吃的糖。",
+        "我随口说想吃炸串，妈妈嫌那东西脏，晚上却拎回来一袋，报账的时候少说了十块。",
+        "我对着草稿纸烦得直转笔，妈妈没劝，只把电视声音关小，过了会儿放了一杯温牛奶在我手边。",
+    ),
+    ("班主任", "chat"): (
+        "班主任从后门进来，顺手把歪掉的扫把扶正，又瞟了一眼我桌肚里露出半截的课外书，没说话。",
+        "班主任拿着保温杯经过我座位，停下看了眼我草稿纸上的小人：‘画得挺像，就是别让它挡着题。’",
+        "班主任把一摞卷子放讲台上，在最上面那张背面写了个大大的‘急’，写完自己先笑了：‘急也没用，发吧。’",
+    ),
+    ("班主任", "favored"): (
+        "班主任把我订正过的作业本翻了两遍，还回来时多了一句：‘字还是飞，题倒是自己重算过了。’",
+        "午休时班主任把我叫到走廊，我还以为要挨批，她只递来一盒润喉糖：‘你同桌说你嗓子哑了，别老靠喊。’",
+        "我在本子上随手画的涂鸦，班主任批作业时看到了，在旁边画了个歪嘴笑脸，没扣我的分。",
+    ),
+    ("食堂阿姨", "chat"): (
+        "张阿姨打菜时认出了我，勺子伸回盆里又添了半勺汤：‘今天这个不辣，多喝两口。’",
+        "张阿姨收餐盘时看我碗里剩着青椒，把勺子一放：‘下次不吃就说少打点，粮食又不是刮来的。’",
+        "我端着餐盘经过窗口，张阿姨举着大勺喊：‘那个谁，汤还没打呢，跑什么跑！’我只好又排回去。",
+    ),
+    ("食堂阿姨", "help_out"): (
+        "张阿姨看我端着汤找不着座，顺手把窗口旁的小板凳踢过来：‘凑合坐，别端着到处晃。’",
+        "我忘带饭卡，张阿姨看了眼我身后长长的队，先在小本上记了一笔：‘明天记得来补，别让我去堵你。’",
+        "我赶着上课，餐盘里的汤还剩半碗，张阿姨摆摆手：‘去去去，这个我收，下回别剩。’",
+    ),
+    ("宿管", "chat"): (
+        "宿管李阿姨在楼层群发了张我们门口堆鞋的照片，特意圈出我的拖鞋：‘再往走廊摆就给你收走。’",
+        "我抱着快递上楼，宿管阿姨从值班室探出头：‘箱子拆了再拿进去，别又堆一地。’",
+        "宿管阿姨拿手电照了一圈，把挂在消防栓上的雨伞拎下来：‘这是谁的本事？真着了火你先撑伞是吧。’",
+    ),
+}
+
+_COLLEGE_PEERS = {"同桌", "死党", "班长", "隔壁班同学"}
+# 大学是另一套生活，不用高中课堂段子去凑数。key=(role或__peer__, 互动key)。
+_COLLEGE_TEXTS: Dict[Tuple[str, str], Tuple[str, ...]] = {
+    ("__peer__", "chat"): (
+        "{n}把手机转过来，社团招新的群里正刷屏抢免费盆栽，我俩盯了半天，最后都只是为了那盆绿萝。",
+        "我和{n}在食堂新窗口前探头看菜单，前面的人端着酸菜鱼经过，我俩对视一眼，默默换了队。",
+        "{n}发来一张猫趴在快递盒里的照片，配文：‘它比我忙。’我回了个白眼，把手机往枕头边一扔，决定再赖十分钟。",
+        "{n}非要算这周哪天最不适合上早八，拿手机排了半天，最后得出结论：‘每一天。’我把枕头砸了过去。",
+        "我和{n}原本约好去图书馆，结果先在新开的饮品窗口坐了一小时，书连包都没拆。",
+        "{n}在宿舍试新买的卷发棒，问我像不像步惊云，我憋着笑说像刚被雷劈过，她举着卷发棒追了我半圈。",
+    ),
+    ("__peer__", "lend_money"): (
+        "{n}看我点外卖凑不够起送价，直接转了二十：‘先点，回头请我喝奶茶就行。’",
+        "社团聚餐AA我还差二十，{n}替我先垫上：‘没事，下次你抢着付。’我嘴上答应，心里已经开始装死。",
+        "我在小卖部结账时发现校园卡余额不够，{n}把自己的卡往感应区一拍：‘先刷我的，回头请我喝奶茶就行。’",
+    ),
+    ("__peer__", "betrayed"): (
+        "小组作业我熬夜做的部分，{n}上台汇报时连我名字都没带，还说那页错的数据是‘大家一起讨论的结果’。",
+        "我吐槽选修课老师点名，转头{n}就把截图发给了课代表，虽然是开玩笑，我还是生了半天闷气。",
+        "宿舍约好一起早起，我闹钟响了{n}说再眯五分钟，结果我先被老师点到，{g}在后排精神抖擞地冲我招手。",
+    ),
+}
+# 朋辈里有些事只有晚上/周末在线下发生，不沿用校内版本。
+_HOME_PEER_TEXTS: Dict[str, Tuple[str, ...]] = {
+    "betrayed": (
+        "我私聊跟{n}说这次八成要完蛋，转头聊天截图就出现在小群里，虽然{g}说是手滑，我还是把对话框关了。",
+        "我和{n}约好周末一起出门，临时去不了，刚发消息解释完，就看见{g}在群里说‘人家现在可难约了’。",
+        "我把攒了半天的心里话发给{n}，晚上在别人的转发里看见了自己的原话，气笑了，回了个句号。",
+    ),
+}
+
+_COLLEGE_USER_TEXTS: Dict[str, Tuple[str, ...]] = {
+    "user_comfort": (
+        "熬夜写东西没写完，{n}听我念了半天废话，只回了一句：‘先睡，地球明早再转。’我把电脑合上，嘴上还硬：‘就再关十分钟。’",
+        "我说今天什么都没干成，{n}回：‘没断电没饿着，算大捷。’我盯着屏幕笑了下，把堆桌角的外卖盒收了。",
+        "{n}让我别跟一门选修课死磕，我回了个‘再挣扎一下’，发完自己先笑了，把笔记翻到了下一页。",
+    ),
+}
+
+def _dialogue_for(npc: NPCState, inter: Dict[str, Any], *,
+                 at_home: bool = False, stage: str = "senior") -> Tuple[str, ...]:
+    key = str(inter["key"])
+    role = npc.role
+    if stage == "college" and role == ROLE_USER:
+        special = _COLLEGE_USER_TEXTS.get(key)
+        if special:
+            return special
+    if stage == "college" and role in _COLLEGE_PEERS:
+        special = _COLLEGE_TEXTS.get(("__peer__", key))
+        if special:
+            return special
+    special = _ROLE_TEXTS.get((role, key))
+    if special:
+        return special
+    if at_home and inter.get("home_texts"):
+        return tuple(inter["home_texts"])
+    if at_home and role in _COLLEGE_PEERS and key in _HOME_PEER_TEXTS:
+        return _HOME_PEER_TEXTS[key]
+    return tuple(inter.get("texts", ("{n}过来搭了句话",)))
 
 # ---------------------------------------------------------------- 小工具
 
@@ -391,7 +523,7 @@ def ensure_roster(state: WorldState, seed: int) -> None:
 
 def maybe_event(state: WorldState, slot: Any, subject: Optional[str],
                 r: Optional[random.Random] = None, *,
-                at_home: bool = False) -> List[LifeEvent]:
+                at_home: bool = False, stage: str = "senior") -> List[LifeEvent]:
     """抽样一条人际互动。只改关系与 needs，不做 IO。
 
     at_home：这一格她不在学校（放学后在家 / 周末）。选文案时要避开
@@ -409,15 +541,15 @@ def maybe_event(state: WorldState, slot: Any, subject: Optional[str],
     if not state.npcs:
         return []
 
-    npc = _pick_npc(state, kind, r)
+    npc = _pick_npc(state, kind, r, at_home=at_home, stage=stage)
     if npc is None:
         return []
-    inter = _pick_interaction(npc, r, state=state)
+    inter = _pick_interaction(npc, r, state=state, stage=stage)
     if inter is None:
         return []
 
     events = [_apply_interaction(state, npc, inter, r, at_home=at_home,
-                                slot_id=str(getattr(slot, "id", "")))]
+                                slot_id=str(getattr(slot, "id", "")), stage=stage)]
     # 负面互动 + 记恨已高 → 冲突升级（带冷却）
     if (inter["key"] in _NEGATIVE_KEYS and npc.grudge >= ESCALATE_GRUDGE
             and npc.conflict_level < 3
@@ -431,10 +563,25 @@ def maybe_event(state: WorldState, slot: Any, subject: Optional[str],
     return events
 
 
-def _pick_npc(state: WorldState, slot_kind: str, r: random.Random) -> Optional[NPCState]:
-    affin = _ROLE_AFFINITY.get(slot_kind, ())
+def _pick_npc(state: WorldState, slot_kind: str, r: random.Random, *,
+              at_home: bool = False, stage: str = "senior") -> Optional[NPCState]:
+    affin = set(_ROLE_AFFINITY.get(slot_kind, ()))
+    peers = {"同桌", "死党", "隔壁班同学"}
+    if at_home:
+        # 放学/周末可以线上找同学、和妈妈说话；班主任和食堂阿姨不跟着回家。
+        allowed = (affin | peers | {"妈妈", ROLE_USER}) - {"班主任", "食堂阿姨", "宿管", "班长"}
+    else:
+        # 只抽这一时段真可能同框的人，不再让权重把无关角色全放进池子。
+        allowed = (affin | ({"同桌"} if slot_kind == "rest" else set())) - {"妈妈", ROLE_USER}
+    if stage == "college":
+        # 大学不把班主任/家长查成绩那套搬进宿舍；朋辈和聊天对象仍在。
+        allowed &= (peers | {"同桌", "班长", ROLE_USER})
+        if at_home:
+            allowed.add("妈妈")
     pairs: List[Tuple[NPCState, float]] = []
     for npc in state.npcs:
+        if npc.role not in allowed:
+            continue
         w = 0.25 + _clamp(npc.closeness)
         if npc.role in affin:
             w += 1.1
@@ -451,11 +598,16 @@ def _pick_npc(state: WorldState, slot_kind: str, r: random.Random) -> Optional[N
 
 
 def _pick_interaction(npc: NPCState, r: random.Random,
-                       state: Optional[WorldState] = None) -> Optional[Dict[str, Any]]:
+                       state: Optional[WorldState] = None, *, stage: str = "senior") -> Optional[Dict[str, Any]]:
     pairs: List[Tuple[Dict[str, Any], float]] = []
     for item in _ALL_INTERACTIONS:
         roles = item.get("roles")
         if roles is not None and npc.role not in roles:
+            continue
+        # 大学里没人拿月考排名来管你；同乡/室友的拌嘴仍有，但不套高中家校打分口吻。
+        if stage == "college" and item["key"] in ("compared", "asked_score", "borrow_homework", "help_out"):
+            continue
+        if stage == "college" and npc.role == ROLE_USER and item["key"] == "user_ask_score":
             continue
         w = float(item.get("w", 1.0))
         # 记恨高的人更容易被比较/出卖；亲近的人更容易互相帮忙
@@ -473,19 +625,31 @@ def _pick_interaction(npc: NPCState, r: random.Random,
 
 def _apply_interaction(state: WorldState, npc: NPCState, inter: Dict[str, Any],
                        r: random.Random, *, at_home: bool = False,
-                       slot_id: str = "relation") -> LifeEvent:
+                       slot_id: str = "relation", stage: str = "senior") -> LifeEvent:
     n = state.needs
-    texts = tuple(inter.get("texts", ("{n}过来搭了句话",)))
-    if at_home and inter.get("home_texts"):
-        texts = tuple(inter["home_texts"])
-    # {g} = 这个人的第三人称：同桌/死党现在是女生，写死「他」会当场出错人
-    text = texts[r.randrange(len(texts))].format(n=npc.name, g=pronoun_of(npc.gender, ""))
+    texts = _dialogue_for(npc, inter, at_home=at_home, stage=stage)
+    # {g} = 这个人的第三人称：同桌/死党现在是女生，写死「他」会当场出错人。
+    # 同一句就算换了数值也还是复读：记住最近说过的原话，先挑新鲜的。
+    evo = getattr(state, "evolution", None)
+    history: List[str] = []
+    if isinstance(evo, dict):
+        stored = evo.get("_social_line_history")
+        if isinstance(stored, list):
+            history = [str(x) for x in stored if isinstance(x, str)]
+    rendered = [t.format(n=npc.name, g=pronoun_of(npc.gender, "")) for t in texts]
+    fresh = [line for line in rendered if line not in history[-30:]]
+    text = (fresh or rendered)[r.randrange(len(fresh or rendered))]
     parent_style: Optional[Dict[str, Any]] = None
     if at_home and npc.role == "妈妈":
         line = game_flavor.parent_line(state, inter["key"], r)
         if line:
-            text = "%s：%s" % (npc.name, line)
-            parent_style = game_flavor.parent_style(state)
+            flavored = "%s：%s" % (npc.name, line)
+            if flavored not in history[-30:]:
+                text = flavored
+                parent_style = game_flavor.parent_style(state)
+    if isinstance(evo, dict):
+        history.append(text)
+        evo["_social_line_history"] = history[-60:]
 
     npc.debt = _clamp(npc.debt + float(inter.get("debt", 0.0)))
     npc.closeness = cap_closeness(npc, npc.closeness + float(inter.get("closeness", 0.0)))

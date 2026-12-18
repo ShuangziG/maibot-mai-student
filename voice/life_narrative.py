@@ -20,6 +20,11 @@ import inspect
 import re
 from typing import Any, List, Mapping, Sequence
 
+try:
+    from voice.templates import resolve_stage
+except ImportError:
+    from .templates import resolve_stage
+
 __all__ = ["narrate", "build_prompt", "BAN_WORDS"]
 
 #: 这些词只属于学校。事实里没有的话，模型自己写出来就说明它在编校内剧情。
@@ -78,6 +83,14 @@ def _state_facts(state: Any) -> dict:
     }
 
 
+_STAGE_LABEL = {"junior": "初中生", "senior": "高中生", "college": "大学生"}
+_STAGE_NOTE = {
+    "junior": "像初中生在家随手记一句，直白、有点孩子气，不装成熟，不写成读后感。",
+    "senior": "像高中生回家歇口气时自己嘀咕一句，话不用说得漂亮，别端作文腔。",
+    "college": "像大学生在家跟熟人发消息，可以懒散、自嘲，不堆文艺词，不写成校园宣传。",
+}
+
+
 def build_prompt(ev: Any, state: Any, *, at_text: str = "") -> str:
     """构造成一段短 prompt：事实 -> 她此刻的状态 -> 风格 -> 禁止 -> 输出。"""
     facts = _state_facts(state)
@@ -89,8 +102,9 @@ def build_prompt(ev: Any, state: Any, *, at_text: str = "") -> str:
 
     lines = [
         "# 你是谁",
-        "你是%s，一个中国高中生，现在%s，在家里（%s）。" % (
-            facts["name"], ("在" + period) if period else "在家", where),
+        "你是%s，一个中国%s，现在%s，在家里（%s）。" % (
+            facts["name"], _STAGE_LABEL[resolve_stage(state, ev)],
+            ("在" + period) if period else "在家", where),
         "",
         "# 刚刚发生的事（事实，不许改成别的事）",
         action or "（没什么特别的）",
@@ -127,9 +141,11 @@ def build_prompt(ev: Any, state: Any, *, at_text: str = "") -> str:
         "如果上面写了「这件事叫什么」，就接着写这一件，不要换成别的事。",
         "",
         "# 风格",
-        "- 口语、短句，像自己跟自己说。",
-        "- 具体到动作和物件；不要空泛抒情，不要总结人生道理。",
-        "- 不用 emoji，不用网络烂梗，不用感叹号连发。",
+        "- " + _STAGE_NOTE[resolve_stage(state, ev)],
+        "- 口语、短句，像自己跟自己说；先写眼前正在做的，感受最多带半句。",
+        "- 只挑一两个动作或物件，不报流水账；不要空泛抒情，不升华，不用一句话总结人生或青春。",
+        "- 不排比、不对偶，不用「不是……而是……」，少用破折号，不喊正能量口号。",
+        "- 不用 emoji，不用网络烂梗，不用感叹号。",
         "- 总长 15 到 55 个字，一行。",
         "",
         "# 禁止",

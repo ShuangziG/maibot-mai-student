@@ -26,6 +26,17 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
+try:
+    from ..sim import hobby_voice as _hobby_voice
+    from ..sim import student_flavor as _student_flavor
+except ImportError:  # 单测把 core/sim 各自放进路径
+    try:
+        from sim import hobby_voice as _hobby_voice
+        from sim import student_flavor as _student_flavor
+    except ImportError:
+        _hobby_voice = None
+        _student_flavor = None
+
 STORE_KEY = "intent"
 #: 最多留几条可接续的念头（多了就不是念头是待办清单）
 KEEP_THREADS = 8
@@ -170,6 +181,53 @@ THREAD_TITLE: Dict[str, str] = {
     "打羽毛球": "约好的那场球",
     "打乒乓": "球台边那几局",
     "琢磨难题": "那道一直没做出来的题",
+    "弹吉他": "落在墙角的那把吉他",
+    "摄影": "还没导出来的那组照片",
+    "拼乐高": "拼到一半的乐高",
+    "织围巾": "织了半截的围巾",
+    "烘焙": "收藏夹里想试的配方",
+    "练字": "那页还没临完的字帖",
+    "剪视频": "工程文件里没剪完的片段",
+    "写诗": "便签本上涂涂改改的那首诗",
+    "打游戏": "没推完的那一关",
+}
+#: 不同手艺各自的动作。拼装类按真实用时推进，不靠事件次数跳关。
+HOBBY_STEPS: Dict[str, Tuple[str, ...]] = {
+    "拼模型": ("把板件和说明书摊了一桌，对着编号剪下几片零件，修掉水口才扣上",
+             "接着把几块零件打磨齐，胶水味呛得人直皱眉，进度比想象中慢",
+             "拿镊子贴细小水贴，手一抖贴歪了，又掀起来重来",
+             "把机身的两片合上，夹子夹了一排等它干，旁边还躺着半板没剪的零件"),
+    "拼乐高": ("按说明书码零件，第一步就发现少拿了一个色号，只好翻盒子",
+             "底层拼得挺顺，到装屋顶那会儿才发现前后弄反了"),
+    "画画": ("铺开画纸先勾轮廓，橡皮屑掉了一桌", "给昨天没涂完的地方补色，调色盘越搅越花"),
+    "写手账": ("把票根剪下来贴进本里，胶棒弄多了，纸页都发皱",),
+    "织围巾": ("织了几行又拆了几行，毛线在腿上团成一团",),
+    "烘焙": ("照着配方称材料，面糊倒进模具时溅了一点在台面上",),
+    "练字": ("铺平纸慢慢临了半页，手腕有点酸，字倒比昨天稳了",),
+    "养小盆栽": ("把花盆转过来擦叶子，顺手掐掉两片发黄的",),
+    "写小代码": ("盯着编辑器把一个报错改掉，跑起来又冒出第二个",),
+    "做饭": ("把食材切好下锅，油星溅起来，赶紧往后躲了一步",),
+    "弹吉他": ("抱着吉他换了两个和弦，指尖按得生疼，还是把那段又弹了一遍",),
+    "摄影": ("整理前几天拍的照片，同一张调了三遍色还是选了原图",),
+    "剪视频": ("把素材拖进时间线，卡在转场那几帧反复往回拉",),
+    "看小说": ("翻到上次夹书签那页，又往前多看了一章",),
+    "看番": ("端着水杯补了一集，片尾曲都放完了才想起来水没喝",),
+    "看美剧": ("补了一集，字幕跑得飞快，有一句倒回去听了两遍",),
+    "看科普视频": ("把收藏很久的长视频点开，边看边在备忘录记了两行",),
+    "打篮球": ("换了鞋下楼，投一会儿篮又和三两熟人打了半场",),
+    "跑步": ("换好鞋出去跑了一段，回来头发都汗湿了",),
+    "打羽毛球": ("拎着拍子去馆里，打了两局胳膊就抬不起来了",),
+    "打乒乓": ("下了课就去球台边占位置，打得胳膊不酸了才想起来回去",),
+    "打游戏": ("本来想着再打一局就停，结果那关又灭了，队友还在麦里笑",),
+    "写诗": ("在便签本上划掉两行，剩下的那句读了三遍，没舍得划",),
+    "刷短视频": ("本来只想看几分钟，手指一划，再抬头外面都黑了",),
+    "听歌": ("耳机戴了半天，发现循环的还是那几首老歌，跟着哼跑调了",),
+    "看地图": ("把地图放大到熟悉的那条路，又顺着海边一路看了好远",),
+    "看历史书": ("翻到折角那页，把人名对了好几遍还是有点乱，先往下看再说",),
+    "看新闻": ("刷完标题又点进去看了几篇，顺手和同学在群里争论起来",),
+    "折纸": ("对着折痕一点点压平，折到翅膀才偏了一点，懒得拆了",),
+    "琢磨难题": ("把想到的思路写了个开头，又划掉换一条，纸边上全是半截算式",),
+    "写手账": ("翻出胶带贴了两张拍立得，字写歪了，拿小贴纸盖住一半",),
 }
 #: 认不出兴趣名时的兜底
 THREAD_TITLE_FALLBACK = "手头那件自己的事"
@@ -336,6 +394,10 @@ class Ctx:
     home: bool = True
     day: str = ""
     now_iso: str = ""
+    # 三学段与所在地点只影响可选活动，不是学习制度。默认保持旧的高中口径。
+    stage: str = "senior"
+    difficulty: str = "normal"
+    environment: str = "home"
 
 
 @dataclass
@@ -358,6 +420,15 @@ class Decision:
     valence: float = 0.0
     weight: float = 0.8
     effects: Dict[str, float] = field(default_factory=dict)
+    interest: str = ""
+    target_minutes: int = 0
+    # 本次动手的上下文只供旁白使用，不参与进度计算。
+    duration_minutes: int = 0
+    segment_count: int = 0
+    stage: str = "senior"
+    environment: str = "home"    # home / campus / dorm：同一件爱好，在宿舍和家里的说法不同
+    # 这件作品最近已经说过的现场，换一句，别让同一个动作连着重播。
+    recent_lines: Tuple[str, ...] = ()
 
     def to_meta(self) -> Dict[str, Any]:
         return {
@@ -440,18 +511,33 @@ def _state_fit(activity: Activity, n: Dict[str, float]) -> float:
 
 
 def _interest_fit(state: Any, activity: Activity) -> Tuple[float, str]:
-    """兴趣契合：她最强的那门爱好给 hobby 加分，并把它带进线程标题。"""
+    """兴趣契合：在喜欢的那几件事里换着来，别把第一名焊死在每晚。"""
     if activity.tag != "hobby":
         return 0.0, ""
     try:
-        top = getattr(getattr(state, "self_state", None), "top_interests", lambda n: [])(2) or []
+        top = getattr(getattr(state, "self_state", None), "top_interests", lambda n: [])(5) or []
     except Exception:  # noqa: BLE001
         top = []
     if not top:
         return 0.0, ""
-    name = str(top[0][0])
-    strength = float(top[0][1])
-    return 0.60 * min(1.0, strength), name
+    chosen = getattr(activity, "_chosen", None)
+    name, strength = (chosen if chosen else top[0])
+    return 0.40 * min(1.0, float(strength)), str(name)
+
+
+def _choose_interest(state: Any, r: Optional[random.Random]) -> Tuple[str, float]:
+    """在真实的几门兴趣里按热度抽；没有 rng 的纯打分调用仍取第一名。"""
+    try:
+        top = getattr(getattr(state, "self_state", None), "top_interests", lambda n: [])(5) or []
+    except Exception:  # noqa: BLE001
+        top = []
+    if not top:
+        return "", 0.0
+    if r is None or len(top) == 1:
+        return str(top[0][0]), float(top[0][1])
+    weights = [max(0.05, float(v)) ** 1.6 for _, v in top]
+    pick = r.choices(range(len(top)), weights=weights, k=1)[0]
+    return str(top[pick][0]), float(top[pick][1])
 
 
 def _balance_penalty(state: Any, ctx: Ctx, tag: str) -> float:
@@ -470,12 +556,14 @@ def _balance_penalty(state: Any, ctx: Ctx, tag: str) -> float:
     return penalty
 
 
-def _thread_bonus(state: Any, ctx: Ctx, tag: str) -> Tuple[float, Dict[str, Any]]:
+def _thread_bonus(state: Any, ctx: Ctx, tag: str, title: str = "") -> Tuple[float, Dict[str, Any]]:
     """接续加权：有没做完的念头就优先接上，隔得越近越想接。"""
     best: Dict[str, Any] = {}
     best_score = 0.0
     for row in threads(state):
         if str(row.get("status") or "") != "active" or str(row.get("tag") or "") != tag:
+            continue
+        if tag == "hobby" and title and str(row.get("title") or "") != title:
             continue
         score = 0.30
         if row.get("interrupted"):
@@ -485,7 +573,7 @@ def _thread_bonus(state: Any, ctx: Ctx, tag: str) -> Tuple[float, Dict[str, Any]
             gap = (date.fromisoformat(ctx.day[:10]) - date.fromisoformat(last[:10])).days
         except (TypeError, ValueError):
             gap = 1
-        score += 0.20 if gap <= 1 else (0.08 if gap <= 3 else -0.10)
+        score += 0.20 if gap <= 1 else (0.08 if gap <= 3 else (-0.10 if gap <= 9 else -0.26))
         score += 0.20 * float(row.get("progress") or 0.0)
         if score > best_score:
             best_score, best = score, row
@@ -495,6 +583,7 @@ def _thread_bonus(state: Any, ctx: Ctx, tag: str) -> Tuple[float, Dict[str, Any]
 def candidates(state: Any, ctx: Ctx) -> List[Tuple[Activity, float, str, Dict[str, Any]]]:
     """给出此刻可做的事，按分数排好。返回 (活动, 分数, 理由, 线程)。"""
     n = _needs(state)
+    chosen = getattr(ctx, "_hobby_interest", None)
     out: List[Tuple[Activity, float, str, Dict[str, Any]]] = []
     for activity in ACTIVITIES:
         if ctx.period not in activity.periods:
@@ -503,16 +592,32 @@ def candidates(state: Any, ctx: Ctx) -> List[Tuple[Activity, float, str, Dict[st
             continue
         if not _energy_ok(activity, n):
             continue
+        if activity.tag == "chores" and ctx.stage != "senior" and ctx.environment != "home":
+            continue
         if pref(state, activity.tag) < PREF_FLOOR:
             continue                      # 做腻了/做完更难受的，整类出局
         score = 0.50 + pref(state, activity.tag) * 0.55
         fit = _state_fit(activity, n)
         score += fit
+        score += 0.12 * (float(activity.weight) - 0.80)
+        if activity.tag == "study" and ctx.stage == "college":
+            # 大学的自由时间留给社团、朋友、爱好和发呆；功课在课堂、图书馆和考前。
+            # 这里是自由时间，不再给「补完体育作业」这类中学模板留候选。
+            continue
+        if activity.tag == "study" and ctx.stage != "senior":
+            # 低压力初中没有老师盯着补作业；主动想学仍可选，但不该成为默认。
+            if ctx.difficulty == "easy":
+                score -= 0.25
+            elif ctx.difficulty == "normal":
+                score -= 0.08
+        if activity.tag == "hobby" and chosen:
+            object.__setattr__(activity, "_chosen", chosen)
         bonus, interest = _interest_fit(state, activity)
         score += bonus
         penalty = _balance_penalty(state, ctx, activity.tag)
         score -= penalty
-        thread_score, thread = _thread_bonus(state, ctx, activity.tag)
+        desired_title = THREAD_TITLE.get(interest, THREAD_TITLE_FALLBACK) if activity.tag == "hobby" else ""
+        thread_score, thread = _thread_bonus(state, ctx, activity.tag, desired_title)
         score += thread_score
         why = _explain(activity, n, interest, penalty, thread, thread_score)
         out.append((activity, score, why, thread))
@@ -575,7 +680,7 @@ def validate_activity(tag: str, text: str, ctx: Ctx) -> Optional[str]:
 
 def _thread_title_for(state: Any, activity: Activity, r: random.Random) -> str:
     if activity.tag == "hobby":
-        bonus_name = _interest_fit(state, activity)[1]
+        bonus_name = str(getattr(activity, "_chosen", "") or _interest_fit(state, activity)[1])
         return THREAD_TITLE.get(bonus_name, THREAD_TITLE_FALLBACK)
     if activity.tag == "study":
         subject = _weak_subject(state)
@@ -602,14 +707,25 @@ def _new_thread_id(state: Any, ctx: Ctx, tag: str) -> str:
     return "%s-%s-%d" % (tag, _day_text(ctx.day).replace("-", ""), len(threads(state)) + 1)
 
 
-def _progress_step(activity: Activity, ctx: Ctx, r: random.Random) -> float:
-    """这一段能推进多少。时间越长、越投入，推得越多。"""
-    base = 0.22 + 0.16 * r.random()
-    if activity.tag == "hobby":
-        base += 0.06
-    if ctx.minutes >= 90:
-        base += 0.08
-    return round(min(0.55, base), 3)
+def _target_minutes(title: str, r: random.Random) -> int:
+    """一件作品从拆箱到收尾大概要多少分钟。模型不是三句话就能拼完的。"""
+    if "模型" in title:
+        return 840 + r.randrange(0, 10) * 30
+    if any(k in title for k in ("那一张", "那页", "围巾", "手帐")):
+        return 300 + r.randrange(0, 5) * 30
+    if any(k in title for k in ("代码", "视频", "照片", "小程序")):
+        return 480 + r.randrange(0, 6) * 45
+    return 360 + r.randrange(0, 6) * 30
+
+
+def _progress_step(activity: Activity, ctx: Ctx, r: random.Random,
+                   *, target_minutes: int = 0) -> float:
+    """按真正坐下来的分钟数推。忙活四十五分钟只是一小步，不靠事件次数跳关。"""
+    target = int(target_minutes or 0)
+    if target <= 0:
+        target = _target_minutes(THREAD_TITLE.get("拼模型", ""), r) if activity.tag == "hobby" else 240
+    efficiency = 0.78 + 0.30 * r.random()
+    return round(max(0.0, min(1.0, float(max(0, int(ctx.minutes))) * efficiency / target)), 4)
 
 
 def decide(state: Any, ctx: Ctx, r: random.Random) -> Decision:
@@ -624,6 +740,7 @@ def decide(state: Any, ctx: Ctx, r: random.Random) -> Decision:
         decision.action = ""
         return decision
 
+    ctx._hobby_interest = _choose_interest(state, r)
     ranked = candidates(state, ctx)
     if not ranked:
         # 全部被闸门/时段/偏好排除：退回「歇着」，永远有下一件，只是这一件是歇着
@@ -653,11 +770,21 @@ def decide(state: Any, ctx: Ctx, r: random.Random) -> Decision:
             decision.thread_id = str(thread.get("id") or "")
             decision.title = str(thread.get("title") or "")
             decision.progress = float(thread.get("progress") or 0.0)
+            recent = thread.get("recent_lines") or ()
+            if not recent and thread.get("last_line"):
+                recent = (thread.get("last_line"),)
+            decision.recent_lines = tuple(str(line) for line in recent if isinstance(line, str) and line.strip())
         else:
             decision.thread_id = _new_thread_id(state, ctx, activity.tag)
-            decision.title = _thread_title_for(state, activity, r)
+            decision.title = THREAD_TITLE.get(str(ctx._hobby_interest[0]), THREAD_TITLE_FALLBACK) if activity.tag == "hobby" and ctx._hobby_interest and ctx._hobby_interest[0] else _thread_title_for(state, activity, r)
             decision.progress = 0.0
-        step = _progress_step(activity, ctx, r)
+            if activity.tag == "hobby":
+                decision.interest = str(ctx._hobby_interest[0] if ctx._hobby_interest else "")
+                decision.target_minutes = _target_minutes(decision.title, r)
+        if activity.tag == "hobby" and not decision.target_minutes:
+            decision.target_minutes = int((thread or {}).get("target_minutes") or _target_minutes(decision.title, r))
+            decision.interest = str((thread or {}).get("interest") or decision.title)
+        step = _progress_step(activity, ctx, r, target_minutes=decision.target_minutes)
         decision.progress_delta = step
         decision.progress = min(1.0, decision.progress + step)
         # 时间太短就只够「摸一下」，做完是不可能的
@@ -670,6 +797,10 @@ def decide(state: Any, ctx: Ctx, r: random.Random) -> Decision:
             decision.next_action = "等会儿接着弄「%s」" % decision.title
         else:
             decision.next_action = "明天接着弄「%s」" % decision.title
+    decision.duration_minutes = max(0, int(ctx.minutes))
+    decision.segment_count = int((thread or {}).get("segments") or 0) + 1
+    decision.stage = ctx.stage
+    decision.environment = ctx.environment
     return decision
 
 
@@ -688,11 +819,86 @@ def compose(decision: Decision, r: random.Random) -> str:
     """把决定写成一句具体的话（线程类用线程的说法，其余交给句子池）。"""
     if not decision.title:
         return ""
+    if decision.tag == "hobby":
+        return _hobby_line(decision, r)
     if decision.completed:
         return _line("done", decision.title, r)
     if decision.interrupted:
         return _line("break", decision.title, r)
     return _line(decision.tag if decision.tag in THREAD_LINES else "hobby", decision.title, r)
+
+
+def _hobby_body(line: str, interrupted: bool) -> str:
+    """中断开场白只是临时加在前面的时间感；换个前缀不算换了现场。"""
+    text = str(line or "").strip()
+    if interrupted and "，" in text:
+        return text.split("，", 1)[1].strip()
+    return text
+
+
+def _hobby_site_ok(line: str, environment: str) -> bool:
+    """在大学校园/宿舍里挑通用句时，避开明显只属于居家客厅的场面。"""
+    if environment not in ("campus", "dorm", "school"):
+        return True
+    home_only = ("沙发", "被窝", "床头", "客厅", "厨房", "冰箱", "妈妈", "母亲",
+                 "家里人", "催我洗澡", "关大灯", "回到家", "放学回来")
+    return not any(word in line for word in home_only)
+
+
+def _hobby_line(decision: Decision, r: random.Random) -> str:
+    """手艺活按自己的名字和实际进度说话；不把别的爱好都写成拼塑料零件。"""
+    title = decision.title or THREAD_TITLE_FALLBACK
+    composer = getattr(_hobby_voice, "compose_hobby_line", None) if _hobby_voice is not None else None
+    if composer is not None:
+        try:
+            start_variant = int(r.randrange(7))
+            already = {str(line).strip() for line in decision.recent_lines if str(line).strip()}
+            prior_bodies = {_hobby_body(line, bool(decision.interrupted)) for line in already}
+            environment = str(getattr(decision, "environment", "home") or "home")
+            first = ""
+            first_any = ""
+            for offset in range(7):
+                line = composer(
+                    decision.interest or title, title=title,
+                    progress=float(decision.progress), minutes=int(decision.duration_minutes),
+                    interrupted=bool(decision.interrupted), completed=bool(decision.completed),
+                    variant=(start_variant + offset) % 7,
+                    segment=max(0, int(decision.segment_count) - 1),
+                    stage=str(decision.stage or "senior"),
+                )
+                if line and str(line).strip():
+                    line = str(line).strip()
+                    if not first_any:
+                        first_any = line
+                    if not _hobby_site_ok(line, environment):
+                        continue
+                    if not first:
+                        first = line
+                    if line in already:
+                        continue
+                    if decision.interrupted and _hobby_body(line, True) in prior_bodies:
+                        continue
+                    return line
+            if first:
+                return first
+            if first_any:
+                return first_any
+        except (TypeError, ValueError, KeyError):
+            pass
+    if decision.completed:
+        return str(r.choice(("给{t}收了最后一道尾，手边还留着一小堆碎屑，我拿纸拢了拢才起身",
+                            "把{t}摆回原位，我又伸手挪正了一点，这才去洗手"))).format(t=title)
+    if decision.interrupted:
+        return str(r.choice(("{t}才刚起了个头，时间就到了，只好原样收好等下次",
+                            "忙了会儿{t}就得停，手上还沾着东西，先去洗了个手"))).format(t=title)
+    interest = decision.interest or ""
+    pool = HOBBY_STEPS.get(interest, ())
+    if pool:
+        p = float(decision.progress)
+        idx = min(len(pool) - 1, int(p * len(pool) * 0.999))
+        return str(pool[idx])
+    return str(r.choice(("接着捣鼓{t}，中途停了两回，总算顺了一点",
+                        "把{t}拿出来又琢磨了一会儿，没急着收尾"))).format(t=title)
 
 
 def _enjoyment(state: Any, decision: Decision, ctx: Ctx) -> float:
@@ -724,6 +930,8 @@ def settle(state: Any, decision: Decision, ctx: Ctx, r: random.Random) -> None:
                 "progress": 0.0, "segments": 0, "minutes": 0, "status": "active",
                 "created": _day_text(ctx.day), "last": _day_text(ctx.day),
                 "interrupted": False, "enjoy": 0.5,
+                "interest": decision.interest or decision.title,
+                "target_minutes": int(decision.target_minutes or 0),
             }
             rows.append(found)
         found["progress"] = round(float(decision.progress), 3)
@@ -733,6 +941,15 @@ def settle(state: Any, decision: Decision, ctx: Ctx, r: random.Random) -> None:
         found["interrupted"] = bool(decision.interrupted)
         found["enjoy"] = round(_enjoyment(state, decision, ctx), 3)
         found["next_action"] = decision.next_action
+        if decision.action:
+            # 只记最近几段真的写过的现场；重启后也能接着避开，不把整段长文塞进账本。
+            prior = found.get("recent_lines")
+            prior = [str(line) for line in prior if isinstance(line, str) and line.strip()] if isinstance(prior, list) else []
+            line = str(decision.action).strip()
+            if line and (not prior or prior[-1] != line):
+                prior.append(line[:240])
+            found["recent_lines"] = prior[-8:]
+            found["last_line"] = line[:240]
         if decision.completed:
             found["status"] = "done"
             found["why"] = "做完了"

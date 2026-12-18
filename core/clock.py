@@ -705,6 +705,7 @@ def elapsed_slots_between(
     max_hours: float = 12.0,
     kind_of_day: Optional[Callable[[date], str]] = None,
     bounds_of_day: Optional[Callable[[date], Optional[Dict[str, int]]]] = None,
+    slots_of_day: Optional[Callable[[date, str, Optional[Dict[str, int]]], Sequence[Slot]]] = None,
 ) -> List[Tuple[date, Slot]]:
     """elapsed_slots 的可注入版：由调用方给出每天用哪张表（校历说了算），
     以及那天几点起、几点睡（core/rhythm 说了算）。"""
@@ -722,7 +723,8 @@ def elapsed_slots_between(
     while day <= now.date() and guard < 800:
         plan = kind_of_day(day) if kind_of_day else day_kind(difficulty, day.weekday())
         bounds = bounds_of_day(day) if bounds_of_day else None
-        for slot in slots_for_kind(plan, difficulty, **(bounds or {})):
+        table = slots_of_day(day, plan, bounds or {}) if slots_of_day else slots_for_kind(plan, difficulty, **(bounds or {}))
+        for slot in table:
             ended = slot_end(day, slot)
             if last < ended <= now:
                 out.append((day, slot))

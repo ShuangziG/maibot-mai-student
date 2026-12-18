@@ -32,9 +32,11 @@ from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple
 try:
     from ..core.models import LifeEvent, WorldState
     from ..core.rng import chance, choice, jitter, seed_int
+    from . import meals as meals_mod
 except ImportError:  # pragma: no cover - 单测/冒烟以插件目录为根
     from core.models import LifeEvent, WorldState
     from core.rng import chance, choice, jitter, seed_int
+    from sim import meals as meals_mod
 
 
 # ---------------------------------------------------------------- 常量
@@ -425,65 +427,32 @@ _COST = {"午餐": 14.0, "晚餐": 13.0, "其他": 7.0}
 
 def _meal(state: WorldState, slot: Any, r: Any,
           at_home: bool = False) -> List[LifeEvent]:
-    """吃饭：补 hunger + 抽一个**独立的**食物质量。
+    """吃饭：按学段、预算和所在场所选一餐；质量独立于贫富，只有实测缺陷才难吃。
 
-    钱只决定「吃得起什么」，不决定「好不好吃」：
-    没钱 -> 换便宜菜单、质量打折；有钱 -> 正常菜单，质量仍可能翻车。
+    选餐在 sim.meals.plan_meal 里完成；本函数负责扣款、补需求、落成事件及饭后用药。
     """
     n = state.needs
-    name = str(getattr(slot, "name", "") or "")
-    # 池子按餐段选，标签按人话写：早饭不该被叫成「其他」，也不该被写成「食堂」
-    if "早" in name:
-        meal, label = "其他", "早饭"
-    elif "午" in name:
-        meal, label = "午餐", "午餐"
-    elif "晚" in name:
-        meal, label = "晚餐", "晚餐"
-    else:
-        meal, label = "其他", "这一顿"
-    pool = _MENU[meal]
-
-    # 按天确定菜品，并避开上一顿同样的（近用避让，避免「天天盖饭」）
-    idx = seed_int("menu", meal, _day_no(state)) % len(pool)
-    prev = seed_int("menu", meal, _day_no(state) - 1) % len(pool)
-    if len(pool) > 1 and idx == prev:
-        idx = (idx + 1) % len(pool)
-    menu = pool[idx]
-
-    base_cost = _COST[meal] + jitter(r, -2.0, 2.5)
-    poor = n.money < base_cost + 5.0
-    if poor:
-        menu = choice(r, _CHEAP_HOME if at_home else _CHEAP_SCHOOL)
-        base_cost = min(n.money, base_cost * 0.45)
-    cost = max(0.0, round(base_cost, 1))
+    plan = meals_mod.plan_meal(state, slot, r, at_home=bool(at_home))
+    menu, cost, quality = str(plan["name"]), float(plan["price"]), float(plan["quality"])
+    taste, poor, meal = str(plan["taste"]), bool(plan["poor"]), str(plan["meal"])
+    venue, text, defect = str(plan["venue"]), str(plan["text"]), plan.get("defect")
     n.money = round(max(0.0, float(n.money) - cost), 2)
-    # 吃饱和程度用乘法（吃八分饱），不用硬减：
-    # 硬减会把 hunger 夹到 0，随机性被夹没，每天同一时刻的饥饿度就成了常数。
-    n.hunger = _clamp01(n.hunger * 0.18 + jitter(r, -0.03, 0.06)
-                        + (0.08 if poor else 0.0))
-
-    # 食物质量：独立随机量（与 hunger / money 无关）
-    quality = jitter(r, 0.12, 0.96)
-    if poor:
-        quality = _clamp01(quality * 0.60)
-    taste = "好吃" if quality >= 0.66 else ("还行" if quality >= 0.38 else "难吃")
-
+    # 吃饱和程度用乘法；紧手时食堂份量更小，但不改变这一餐本身的质量抽样。
+    n.hunger = _clamp01(n.hunger * 0.18 + jitter(r, -0.03, 0.06) + (0.08 if poor else 0.0))
     n.mood = _clamp01(n.mood + (quality - 0.50) * 0.12)
     n.health = _clamp01(n.health + (quality - 0.48) * 0.05)
     n.stress = _clamp01(n.stress - 0.015)
-
     valence = _clamp((quality - 0.50) * 0.9, -0.6, 0.6)
+    canteen = {"when": str(getattr(slot, "name", "") or ""), "quality": round(quality, 2),
+               "taste": taste, "dish": menu, "venue": venue, "price": cost,
+               "defect": defect, "reason": plan.get("reason"), "poor": poor}
     meta = {
         "food_quality": round(quality, 2), "taste": taste, "menu": menu,
         "cost": cost, "money_left": n.money, "meal": meal, "poor": poor,
-        "writeback": True,
+        "writeback": True, "venue": venue, "defect": defect, "canteen": canteen,
     }
-    if poor:
-        text = "钱不多了，%s就%s凑合，%s" % (label, menu, taste)
-    else:
-        text = "%s是%s，%s" % (label, menu, taste)
     events = [_event(state, _slot_id(slot), "身体", text, valence,
-                     ["身体", "吃饭", taste], meta, 1.0)]
+                     ["身体", "吃饭", taste, venue], meta, 1.0)]
 
     # —— 例行吃药：只执行外部医嘱（麦麦身体经 set_medication 下达）——
     # 挂在三餐上。吃什么药、吃多久都照 plan 来，疗效不在这里算；

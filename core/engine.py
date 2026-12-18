@@ -217,7 +217,25 @@ class Engine:
         return clock.normalize_difficulty(getattr(self.state.meta, "difficulty", "normal"))
 
     def _plan_kind(self, day: date) -> str:
-        return calendar_mod.day_plan_kind(day, self.state, self._cfg_view)
+        from .stages import stage_of_state
+        if stage_of_state(self.state) == "senior":
+            return calendar_mod.day_plan_kind(day, self.state, self._cfg_view)
+        try:
+            from ..sim import campus_runtime
+        except ImportError:
+            from sim import campus_runtime
+        return campus_runtime.plan_kind_for(self.state, day, self.cfg)
+
+    def _slots(self, day: date, plan: Optional[str] = None, bounds: Optional[Dict[str, int]] = None) -> List[clock.Slot]:
+        """按学段给出 24 小时平铺表；旧高中仍走原 clock 表。"""
+        from .stages import stage_of_state
+        plan = plan or self._plan_kind(day)
+        bounds = bounds if bounds is not None else self._bounds(day)
+        try:
+            from ..sim import campus_runtime
+        except ImportError:  # 顶层单测 / 插件包两种导入路径
+            from sim import campus_runtime
+        return list(campus_runtime.slots_for(stage_of_state(self.state), self.difficulty, plan, bounds))
 
     def _bounds(self, day: date) -> Dict[str, int]:
         """这一天几点起、几点睡（纯查询，不写存档；写存档在 _remember）。"""
@@ -250,6 +268,14 @@ class Engine:
         return self._week_cache[key]
 
     def _subject_of(self, day: date, slot: clock.Slot) -> Optional[str]:
+        from .stages import stage_of_state
+        stage = stage_of_state(self.state)
+        if stage != "senior":
+            try:
+                from ..sim import campus_runtime
+            except ImportError:
+                from sim import campus_runtime
+            return campus_runtime.course_for(self.state, slot, stage=stage, day=day) or None
         period = slot.period
         if period is None:
             return None
@@ -305,7 +331,13 @@ class Engine:
                 except (TypeError, ValueError):
                     continue
         if needs_delta:
-            self._apply_needs({k: v * EVENT_EFFECT_SCALE for k, v in needs_delta.items()})
+            campus = meta.get("campus") if isinstance(meta.get("campus"), dict) else {}
+            is_meal = campus.get("category") == "meal"
+            scaled = {k: v * EVENT_EFFECT_SCALE for k, v in needs_delta.items()}
+            if is_meal and "money" in needs_delta:
+                # 餐费是实际扣款，不是情绪权重：按计划价足额扣。
+                scaled["money"] = needs_delta["money"]
+            self._apply_needs(scaled)
         if vitae_delta:
             self._apply_vitae(subject, {k: v * EVENT_EFFECT_SCALE for k, v in vitae_delta.items()})
 
@@ -360,7 +392,12 @@ class Engine:
 
         needs_before = tuple(float(getattr(self.state.needs, f)) for f in _NEED_FIELDS)
 
-        generated = event_gen.generate(
+        from .stages import stage_of_state
+        _has_campus = stage_of_state(self.state) != "senior"
+        # 三餐统一由 on_slot → physiology._meal → sim.meals 记账出句。
+        # 旧叙事模板若再生成一份 meal_canteen，同一顿会出现两条菜、两套钱和两种口感。
+        _physiology_owns_meal = slot.kind == clock.KIND_MEAL
+        generated = [] if (_has_campus or _physiology_owns_meal) else event_gen.generate(
             self.state, slot, subject, r_event, now=clock.slot_end(day, slot)
         )
         # day 必须一起传：钩子要靠它去周课表里取「这一节上什么」，
@@ -410,17 +447,29 @@ class Engine:
             self._apply_needs({"money": ALLOWANCE_AMOUNT})
             self._result.notes.append("生活费到账 %.0f 元" % ALLOWANCE_AMOUNT)
 
-        # 明天要不要早起：上学日攒睡债，周末补觉
+        # 明天要不要早起：初高中上学日按档位记账，大学只记自然作息，不套高中
+        # 的升学/名次压力。低压档的清晨也少加一点负担，放学能真的喘口气。
+        from .stages import stage_of_state
+        stage = stage_of_state(self.state)
         tomorrow = day + timedelta(days=1)
         pressure = 1.0 + calendar_mod.DIFFICULTY_PRESSURE.get(self.difficulty, 0.0)
-        if calendar_mod.is_school_day(tomorrow, self._cfg_view):
-            # 上学日：睡得不够（越累越补不回来）+ 制度压力往上顶一格
+        if stage == "college":
+            self._apply_needs({"sleep_debt": -0.04 if self.difficulty == "easy" else -0.02,
+                               "stress": -0.025 if self.difficulty == "easy" else -0.015})
+        elif stage == "junior":
+            if calendar_mod.is_school_day(tomorrow, self._cfg_view):
+                mult = {"easy": 0.40, "normal": 0.65, "hard": 0.90}.get(self.difficulty, 0.65)
+                self._apply_needs({"sleep_debt": (0.05 + 0.09 * float(self.state.needs.fatigue)) * mult,
+                                   "stress": 0.035 * mult * pressure})
+            else:
+                self._apply_needs({"sleep_debt": -0.08, "stress": -0.06})
+        elif calendar_mod.is_school_day(tomorrow, self._cfg_view):
+            # 高中旧口径：睡得不够（越累越补不回来）+ 制度压力往上顶一格
             self._apply_needs({
                 "sleep_debt": 0.10 + 0.15 * float(self.state.needs.fatigue),
                 "stress": 0.06 * pressure,
             })
         else:
-            # 周末/假期：补觉、松一口气
             self._apply_needs({"sleep_debt": -0.06, "stress": -0.04})
 
         # 软夹紧：把极端值慢慢拉回均衡
@@ -479,7 +528,7 @@ class Engine:
         """逐格结算：只结算「结束时刻落在 (last, now]」的时段，然后补日结。"""
         self._freeze_rhythm(last.date(), now.date())
         pairs = clock.elapsed_slots_between(
-            self.difficulty, last, now, CATCHUP_MAX_HOURS, self._plan_kind, self._bounds
+            self.difficulty, last, now, CATCHUP_MAX_HOURS, self._plan_kind, self._bounds, self._slots
         )
         for day, slot in pairs:
             self._settle_slot(day, slot)
@@ -503,8 +552,7 @@ class Engine:
         for day in days:
             self._sleep_night(day, rng_for(self.seed, day, "night", "sleep"))
             try:
-                slots = clock.slots_for_kind(self._plan_kind(day), self.difficulty,
-                                             **self._bounds(day))
+                slots = self._slots(day, self._plan_kind(day), self._bounds(day))
             except Exception:  # noqa: BLE001 - 追平分支不能因为日程取不到就整段废掉
                 slots = []
             # 只补「还没结算过」的时段：今天不算没结束的；last 当天不算
@@ -665,17 +713,17 @@ class Engine:
         diff = self.difficulty
         plan = self._plan_kind(day)
         bounds = self._bounds(day)
-        slots = clock.slots_for_kind(plan, diff, **bounds)
-        current = clock.slot_at_kind(plan, diff, now.time(), **bounds)
+        from .stages import stage_of_state
+        stage = stage_of_state(st)
+        slots = self._slots(day, plan, bounds)
+        current = clock.slot_at_kind(plan, diff, now.time(), **bounds) if stage == "senior" else next(
+            (s for s in slots if s.start_min <= now.hour * 60 + now.minute < s.end_min), slots[-1])
         minute = now.hour * 60 + now.minute
         week_no = self._week_no_for(day)
         week = self._week(week_no)
 
         def subject_of_slot(d: date, slot: clock.Slot) -> Optional[str]:
-            period = slot.period
-            if period is None:
-                return None
-            return timetable.subject_at(self._week(self._week_no_for(d)), d.weekday(), period)
+            return self._subject_of(d, slot)
 
         timeline = []
         for slot in slots:
@@ -711,8 +759,13 @@ class Engine:
         for wd in range(days_count):
             wd_date = start_date + timedelta(days=(int(week_no) - 1) * 7 + wd)
             day_plan = self._plan_kind(wd_date)
-            day_slots = clock.slots_for_kind(day_plan, diff, **self._bounds(wd_date))
-            subjects = timetable.subjects_of(week, wd)
+            day_slots = self._slots(wd_date, day_plan, self._bounds(wd_date))
+            if stage == "senior":
+                subjects = timetable.subjects_of(week, wd)
+            else:
+                subjects = list(dict.fromkeys(
+                    subject for subject in (self._subject_of(wd_date, s) for s in day_slots)
+                    if subject))
             week_days.append({
                 "weekday": wd,
                 "label": timetable.WEEKDAY_LABEL[wd],
@@ -726,7 +779,7 @@ class Engine:
                         "start": s.start,
                         "end": s.end,
                         "kind": s.kind,
-                        "subject": subjects[s.period - 1] if s.period and s.period <= len(subjects) else None,
+                        "subject": (subjects[s.period - 1] if s.period and s.period <= len(subjects) else None) if stage == "senior" else (self._subject_of(wd_date, s) or None),
                     }
                     for s in day_slots
                 ],

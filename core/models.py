@@ -15,6 +15,11 @@ from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+try:
+    from .stages import normalize_stage as _normalize_stage
+except ImportError:  # pragma: no cover
+    from core.stages import normalize_stage as _normalize_stage
+
 SCHEMA_VERSION = 1
 
 # ---------------------------------------------------------------- 常量
@@ -401,6 +406,8 @@ class RuleState:
 @dataclass
 class Career:
     """生涯时间线：周次、第几天、学期。"""
+    stage: str = "senior"
+    major: str = ""
     grade: int = 1
     term: int = 1            # 1..6
     week_no: int = 1
@@ -410,10 +417,16 @@ class Career:
 
     @property
     def label(self) -> str:
-        return f"{GRADE_LABEL.get(self.grade, '高一')}{TERM_LABEL.get((self.term - 1) % 2 + 1, '上')}"
+        try:
+            from .stages import grade_label
+            grade = grade_label(self.stage, self.grade)
+        except Exception:  # 旧模块单独加载时仍可读
+            grade = GRADE_LABEL.get(self.grade, "高一")
+        return f"{grade}{TERM_LABEL.get((self.term - 1) % 2 + 1, '上')}"
 
     def to_dict(self) -> dict:
         return {
+            "stage": self.stage, "major": self.major,
             "grade": int(self.grade), "term": int(self.term),
             "week_no": int(self.week_no), "day_no": int(self.day_no),
             "semester_start": self.semester_start, "total_weeks": int(self.total_weeks),
@@ -422,8 +435,15 @@ class Career:
     @classmethod
     def from_dict(cls, d: Dict[str, Any]) -> "Career":
         d = d or {}
+        try:
+            from .stages import max_grade, normalize_stage
+            stage = normalize_stage(d.get("stage"))
+            top = max_grade(stage)
+        except Exception:
+            stage, top = "senior", 3
         return cls(
-            grade=max(1, min(3, _i(d, "grade", 1))),
+            stage=stage, major=_s(d, "major", "") if stage == "college" else "",
+            grade=max(1, min(top, _i(d, "grade", 1))),
             term=max(1, min(6, _i(d, "term", 1))),
             week_no=max(1, _i(d, "week_no", 1)),
             day_no=max(1, _i(d, "day_no", 1)),
@@ -436,6 +456,8 @@ class Career:
 class WorldMeta:
     seed: int = 0
     difficulty: str = DIFFICULTY_NORMAL
+    stage: str = "senior"
+    major: str = ""
     created_at: str = ""
     last_tick: str = ""
     enabled: bool = True
@@ -445,6 +467,7 @@ class WorldMeta:
         return {
             "seed": int(self.seed),
             "difficulty": self.difficulty,
+            "stage": self.stage, "major": self.major,
             "created_at": self.created_at,
             "last_tick": self.last_tick,
             "enabled": bool(self.enabled),
@@ -460,6 +483,8 @@ class WorldMeta:
         return cls(
             seed=_i(d, "seed", 0),
             difficulty=diff,
+            stage=_normalize_stage(d.get("stage")),
+            major=_s(d, "major", ""),
             created_at=_s(d, "created_at", ""),
             last_tick=_s(d, "last_tick", ""),
             enabled=bool(d.get("enabled", True)),

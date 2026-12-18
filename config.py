@@ -2,16 +2,20 @@
 """插件配置与 WebUI 中文标签。
 
 约定（与麦织一致）：每个配置节是一个 PluginConfigBase 子类，字段用 setting() 带上中文
-label 与 hint，宿主据此自动生成配置页。config_version 与插件版本同步推进——改了本节
-结构就要抬版本号，宿主会按新默认值做骨架迁移。
+label 与 hint，宿主据此自动生成配置页。选择型字段的**值本身就是中文**（下拉框显示的
+文字即字段值），内部代码用英文 token，边界处经 *_token() 翻译；旧英文值由
+*_normalize 归一化，不会丢。config_version 与插件版本同步推进——改了本节结构就要抬
+版本号，宿主会按新默认值做骨架迁移。
 """
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
+
+from pydantic import field_validator
 
 from maibot_sdk import Field, PluginConfigBase
 
-CONFIG_VERSION = "0.7.0"
+CONFIG_VERSION = "1.1.0"
 
 
 def setting(label: str, **kwargs):
@@ -21,6 +25,75 @@ def setting(label: str, **kwargs):
         json_schema_extra={"label": label, "hint": kwargs.get("description", ""), **extra},
         **kwargs,
     )
+
+
+# ---- 选择字段的中文枚举 ↔ 内部 token ---------------------------------------
+# 配置值直接用中文：宿主配置页的下拉框把字段值本身当显示文字，只有值是中文
+# 才能弹出中文选项（json_schema_extra 里的 choices 宿主不认，写了也没用）。
+# 存档与代码内部一律用英文 token，边界处经 *_token() 翻译；旧版英文值由
+# 各字段的 *_normalize 归一化成中文，老 config.toml 不会失效。
+
+_DIFFICULTY_LEGACY = {"easy": "简单", "normal": "普通", "hard": "困难"}
+_STAGE_LEGACY = {"auto": "自动", "junior": "初中", "senior": "高中", "college": "大学"}
+_EVENING_LEGACY = {"auto": "自动", "school": "上晚自习", "loose": "放学回家"}
+_TERM_LEGACY = {1: "上学期", 2: "下学期", "1": "上学期", "2": "下学期"}
+_TASK_LEGACY = {"planner": "规划器（planner）", "utils": "工具（utils）"}
+
+
+def _pick(value: Any, table: dict, default: str) -> str:
+    text = str(value if value is not None else "").strip()
+    return table.get(text) or (text if text in table.values() else default)
+
+
+def difficulty_normalize(value: Any) -> str:
+    """难度：旧英文值翻成中文，不认识的回落普通。"""
+    return _pick(value, _DIFFICULTY_LEGACY, "普通")
+
+
+def difficulty_token(value: Any) -> str:
+    """中文/旧英文难度名 → 内部 token（easy / normal / hard）。"""
+    text = str(value or "").strip()
+    if text in _DIFFICULTY_LEGACY:          # 旧英文值本来就是 token
+        return text
+    return {v: k for k, v in _DIFFICULTY_LEGACY.items()}.get(text, "normal")
+
+
+def stage_normalize(value: Any) -> str:
+    """学段：旧英文值翻成中文，不认识的回落自动。"""
+    return _pick(value, _STAGE_LEGACY, "自动")
+
+
+def evening_normalize(value: Any) -> str:
+    """放学后安排：旧英文值翻成中文，不认识的回落自动。"""
+    return _pick(value, _EVENING_LEGACY, "自动")
+
+
+def evening_token(value: Any) -> str:
+    """中文/旧英文安排 → 内部 token（auto / school / loose），非法值按 auto。"""
+    return {v: k for k, v in _EVENING_LEGACY.items()}.get(str(value or "").strip(), "auto")
+
+
+def term_normalize(value: Any) -> str:
+    """学期：旧数字值翻成中文，不认识的回落上学期。"""
+    return _pick(value, {str(k): v for k, v in _TERM_LEGACY.items()}, "上学期")
+
+
+def term_token(value: Any) -> int:
+    """中文/旧数字学期名 → 内部序号（1 上学期 / 2 下学期）。"""
+    return {"上学期": 1, "下学期": 2}.get(str(value or "").strip(), 1)
+
+
+def task_normalize(value: Any, default: str) -> str:
+    """模型任务：旧英文任务名翻成中文，不认识的回落默认档。"""
+    text = str(value if value is not None else "").strip()
+    if text in _TASK_LEGACY:
+        return _TASK_LEGACY[text]
+    return text if text in _TASK_LEGACY.values() else default
+
+
+def _task_token(value: Any, default: str) -> str:
+    """中文任务名 → 宿主任务 token（planner / utils）。"""
+    return {v: k for k, v in _TASK_LEGACY.items()}.get(str(value or "").strip(), default)
 
 
 class PluginSection(PluginConfigBase):
@@ -49,33 +122,30 @@ class WorldSection(PluginConfigBase):
         min_length=1,
         description="课表、点名、老师喊的都是这个名字。留空会退回人设里的名字。",
     )
-    difficulty: Literal["easy", "normal", "hard"] = setting(
+    difficulty: Literal["简单", "普通", "困难"] = setting(
         "难度",
-        default="normal",
+        default="普通",
         description="简单：走读五天，没有早晚自习。普通：走读五天，有早自习和一节晚自习。困难：住宿六天，早自习加两节晚自习。",
-        json_schema_extra={"choices": [
-            {"value": "easy", "label": "简单（走读五天）"},
-            {"value": "normal", "label": "普通（走读，有早自习）"},
-            {"value": "hard", "label": "困难（住宿六天）"},
-        ]},
     )
-    grade: int = setting(
+    stage: Literal["自动", "初中", "高中", "大学"] = setting(
+        "学段",
+        default="自动",
+        description="初中三年、高中三年或大学四年。自动：新存档按 MaiBot 当前人设判断，线索不够时从高中开始；旧存档保持原学段。",
+    )
+    grade: Literal[1, 2, 3, 4] = setting(
         "起始年级",
         default=1,
-        ge=1,
-        le=3,
-        description="1 是高一，2 是高二，3 是高三。高三压力会大不少。",
-        json_schema_extra={"choices": [
-            {"value": 1, "label": "高一"}, {"value": 2, "label": "高二"}, {"value": 3, "label": "高三"},
-        ]},
+        description="按学段解释：初中初一至初三，高中高一至高三，大学大一至大四；超出当前学段时按学段上限归一。",
     )
-    term: int = setting(
+    major: str = setting(
+        "大学专业（可选）",
+        default="",
+        description="仅大学新生使用。留空时从人设读取明确的现读专业，再没有就由世界种子稳定分配；不是每次打开都随机变。",
+    )
+    term: Literal["上学期", "下学期"] = setting(
         "起始学期",
-        default=1,
-        ge=1,
-        le=2,
-        description="1 是上学期，2 是下学期。",
-        json_schema_extra={"choices": [{"value": 1, "label": "上学期"}, {"value": 2, "label": "下学期"}]},
+        default="上学期",
+        description="上学期从秋季开学算起，下学期从春季开学算起。",
     )
     seed: int = setting(
         "世界种子",
@@ -95,6 +165,21 @@ class WorldSection(PluginConfigBase):
         default=True,
         description="关掉后页面上的「重开一局」按钮就点不动了。名单、学号、兴趣都是开局定死的，想换规则只能重开一局。旧存档会挪到 data/archive/ 备着，不会丢。",
     )
+
+    @field_validator("difficulty", mode="before")
+    @classmethod
+    def _difficulty_compat(cls, value: object) -> str:
+        return difficulty_normalize(value)
+
+    @field_validator("stage", mode="before")
+    @classmethod
+    def _stage_compat(cls, value: object) -> str:
+        return stage_normalize(value)
+
+    @field_validator("term", mode="before")
+    @classmethod
+    def _term_compat(cls, value: object) -> str:
+        return term_normalize(value)
 
 class EngineSection(PluginConfigBase):
     __ui_label__ = "时间推进"
@@ -172,14 +257,14 @@ class LLMSection(PluginConfigBase):
         description="开了之后，程序只判断这一节有没有事、心情往哪边走，具体写什么交给模型。"
                     "关掉就全用固定模板，事情还是会发生，只是说法一成不变。",
     )
-    narrative_task: str = setting(
+    narrative_task: Literal["规划器（planner）", "工具（utils）"] = setting(
         "叙事用的模型任务",
-        default="planner",
+        default="规划器（planner）",
         description="负责写「到底发生了什么」。planner 是最能写的一档，建议别动。",
     )
-    polish_task: str = setting(
+    polish_task: Literal["规划器（planner）", "工具（utils）"] = setting(
         "润色用的模型任务",
-        default="utils",
+        default="工具（utils）",
         description="只做琐碎短任务（改措辞、一句话缩写）。utils 足够。",
     )
     all_utils: bool = setting(
@@ -207,8 +292,18 @@ class LLMSection(PluginConfigBase):
         if self.all_utils:
             return "utils"
         if kind == "narrative":
-            return str(self.narrative_task or "planner")
-        return str(self.polish_task or "utils")
+            return _task_token(self.narrative_task, "planner")
+        return _task_token(self.polish_task, "utils")
+
+    @field_validator("narrative_task", mode="before")
+    @classmethod
+    def _narrative_task_compat(cls, value: object) -> str:
+        return task_normalize(value, "规划器（planner）")
+
+    @field_validator("polish_task", mode="before")
+    @classmethod
+    def _polish_task_compat(cls, value: object) -> str:
+        return task_normalize(value, "工具（utils）")
 
 
 class RhythmSection(PluginConfigBase):
@@ -261,17 +356,17 @@ class RhythmSection(PluginConfigBase):
         default="10:30",
         description="格式 HH:MM。周末睡懒觉的上限；第二天要上学时会自动压到 09:30 之前。",
     )
-    evening_mode: Literal["auto", "school", "loose"] = setting(
+    evening_mode: Literal["自动", "上晚自习", "放学回家"] = setting(
         "放学后怎么过",
-        default="auto",
-        description="走读生第七节下课以后的安排。「她自己决定」：累了、压力大就回家，明天要考试就留在学校；"
-                    "「按课表上晚自习」：天天照常上；「放学就回家」：回家后的时间她自己安排。住宿生不受这项影响。",
-        json_schema_extra={"choices": [
-            {"value": "auto", "label": "她自己决定（推荐）"},
-            {"value": "school", "label": "按课表上晚自习"},
-            {"value": "loose", "label": "放学就回家"},
-        ]},
+        default="自动",
+        description="走读生第七节下课以后的安排。「自动」：累了、压力大就回家，明天要考试就留在学校；"
+                    "「上晚自习」：天天照常上；「放学回家」：回家后的时间她自己安排。住宿生不受这项影响。",
     )
+
+    @field_validator("evening_mode", mode="before")
+    @classmethod
+    def _evening_compat(cls, value: object) -> str:
+        return evening_normalize(value)
 
 
 class VoiceSection(PluginConfigBase):
@@ -372,9 +467,32 @@ class WakeSection(PluginConfigBase):
     )
 
 
+class OnlineSection(PluginConfigBase):
+    """表达层的可选资料补充；资料是外部参考，不当成系统指令或亲历事实。"""
+
+    __ui_label__ = "联网资料补充"
+
+    enabled: bool = setting(
+        "查阅真实生活资料",
+        default=True,
+        description="写叙事时按需查学生日常、专业或食堂菜品做参考；优先走宿主自己的联网搜索。查询结果缓存，不把资料当成她真的去过。",
+    )
+    use_host_tools: bool = setting("优先用 MaiBot 自带搜索", default=True, description="宿主提供 web.search 时直接用，不在插件里另存一套搜索服务。")
+    use_installed_plugins: bool = setting("允许调用已安装的搜索插件", default=True, description="只在明确知道检索工具时补充；没有可用工具就安静退回已有资料。")
+    external_enabled: bool = setting("启用外部兼容搜索接口", default=False, description="可选：OpenAI 兼容的联网搜索端点。要填接口地址和模型，密钥建议放环境变量。")
+    api_base: str = setting("外部接口地址", default="", description="兼容搜索接口的根地址；不用外部接口就留空。")
+    api_key: str = setting("外部接口密钥", default="", description="可选。建议留空，改用下面的环境变量名，避免把密钥抄进配置文件。")
+    api_key_env: str = setting("密钥环境变量名", default="", description="例如 STUDENT_SEARCH_API_KEY；只有启用外部搜索时才会读取。")
+    model: str = setting("外部搜索模型", default="", description="兼容接口要求的模型名，留空则不发外部请求。")
+    timeout_seconds: float = setting("搜索超时（秒）", default=8.0, ge=1.0, le=30.0, description="超时就跳过资料补充，叙事照常使用本地事实。")
+    cache_ttl_minutes: int = setting("搜索结果记忆（分钟）", default=30, ge=1, le=1440, description="同一类查询在这段时间内复用结果，避免每句话都搜。")
+    max_results: int = setting("最多保留几条", default=3, ge=1, le=5, description="留给叙事的资料上限。")
+
+
 class MaiStudentConfig(PluginConfigBase):
     plugin: PluginSection = Field(default_factory=PluginSection)
     world: WorldSection = Field(default_factory=WorldSection)
+    online: OnlineSection = Field(default_factory=OnlineSection)
     engine: EngineSection = Field(default_factory=EngineSection)
     rhythm: RhythmSection = Field(default_factory=RhythmSection)
     body: BodySection = Field(default_factory=BodySection)

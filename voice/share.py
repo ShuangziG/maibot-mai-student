@@ -28,8 +28,10 @@ from typing import Any, Dict, List, Optional, Sequence
 
 try:
     from ..core import intent as intent_mod
+    from ..core import stages as stages_mod
 except ImportError:  # pragma: no cover - 单测以插件目录为根
     from core import intent as intent_mod
+    from core import stages as stages_mod
 
 __all__ = ["Impulse", "candidates", "gate", "build_prompt", "parse", "fallback",
            "decide"]
@@ -185,9 +187,22 @@ def build_prompt(impulse: Impulse, state: Any) -> str:
     self_state = getattr(state, "self_state", None)
     name = str(getattr(self_state, "nickname", "") or "她")
     n = _needs(state)
+    stage = stages_mod.stage_of_state(state)
+    grade = stages_mod.grade_label(stage, getattr(getattr(state, "career", None), "grade", 1))
+    if stage == "college":
+        major = str(getattr(getattr(state, "career", None), "major", "") or "还没定专业")
+        who = "%s，%s，读%s，专业是%s" % (name, stages_mod.stage_label(stage), grade, major)
+        mood_note = "大学里没人盯着你上自习，课余随自己安排，不用端着'好学生'的架子。"
+    elif stage == "junior":
+        who = "%s，%s，读%s" % (name, stages_mod.stage_label(stage), grade)
+        mood_note = "还是个初中生，说话直白、有好奇心，别写成早熟的大人。"
+    else:
+        who = "%s，%s，读%s" % (name, stages_mod.stage_label(stage), grade)
+        mood_note = "课余有自己的爱好，也有不想做题的时候，别三句不离分数。"
     return "\n".join([
         "# 你是谁",
-        "你是%s，一个中国高中生。你正在用手机给一个你在乎的人发消息。" % name,
+        "你是%s。你正在用手机给一个你在乎的人发消息。" % who,
+        mood_note,
         "",
         "# 此刻想说的话（事实，不许改成别的事）",
         impulse.fact,

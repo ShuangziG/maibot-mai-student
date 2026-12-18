@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>她的高中</title>
+<title>麦麦的一天</title>
 <style>
 /* ============================================================ 手帐纸面
    全部用 CSS 渐变与内联 SVG，不引用任何外部文件（宿主 CSP：default-src 'none'）。
@@ -247,6 +247,119 @@ h1{font-family:var(--hand);font-size:34px;font-weight:700;letter-spacing:1px}
   background:var(--ink);color:var(--paper);font-size:13.5px;text-align:center;
   opacity:0;transition:opacity .2s ease;pointer-events:none}
 .toast.on{opacity:.96}
+/* ---------- 今日日程：一条从早到晚的主轴 */
+.day-card{padding:24px 24px 22px}
+.day-card .card-head{align-items:flex-start;gap:8px 16px;flex-wrap:wrap;margin-bottom:15px}
+.day-card .card-sub{text-align:left;font-size:13px}
+.day-profile{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:-5px 0 15px}
+.day-chip{display:inline-flex;align-items:center;min-height:26px;padding:2px 10px;border:1.3px solid var(--ink);
+  border-radius:999px;background:var(--card);font-size:12.5px;font-weight:600;line-height:1.45}
+.day-chip.major{background:var(--blue-soft)}.day-chip.sem{background:var(--yellow-soft)}
+.day-layout{display:grid;grid-template-columns:286px minmax(0,1fr);gap:24px;align-items:start}
+.day-glance{display:grid;gap:12px;min-width:0}
+.day-now{position:relative;padding:15px 16px 15px;border:1.8px solid var(--ink);border-radius:18px 13px 19px 13px;
+  background:var(--yellow-soft);box-shadow:4px 4px 0 color-mix(in srgb,var(--ink) 13%,transparent)}
+.day-now.is-recorded{background:var(--mint-soft)}.day-now.is-rest{background:var(--blue-soft)}
+.day-eyebrow{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:700;color:var(--ink2);letter-spacing:.04em}
+.day-now-title{font-family:var(--hand);font-size:31px;font-weight:700;line-height:1.2;margin:6px 0 5px;overflow-wrap:anywhere}
+.day-now-where{display:flex;align-items:baseline;gap:7px;font-size:17px;font-weight:700;line-height:1.45;overflow-wrap:anywhere}
+.day-now-where span{font-size:12px;color:var(--ink2);font-weight:600;white-space:nowrap}
+.day-now-do{font-size:14.5px;line-height:1.68;margin-top:8px;overflow-wrap:anywhere}
+.day-now-do.is-plan{color:var(--ink2)}
+.day-now-foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:11px}
+.day-badge{display:inline-flex;align-items:center;gap:3px;padding:1px 9px;border:1.2px solid var(--ink);border-radius:999px;
+  background:var(--card);font-size:12px;font-weight:600;line-height:1.65;white-space:nowrap}
+.day-badge.ok{background:var(--mint-soft)}.day-badge.now{background:var(--yellow-soft)}
+.day-badge.plan{border-style:dashed;color:var(--ink2);background:transparent}
+.day-badge.tentative{background:var(--pink-soft)}
+.day-now-foot .day-badge{background:var(--card)}.day-record-time{font-size:12px;color:var(--ink2)}
+.day-next{padding:12px 14px;border:1.45px dashed var(--ink);border-radius:13px;background:var(--card);min-width:0}
+.day-next-label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:700;color:var(--ink2)}
+.day-next-title{font-family:var(--hand);font-size:21px;font-weight:700;line-height:1.3;margin:3px 0;overflow-wrap:anywhere}
+.day-next-meta{font-size:13px;line-height:1.65;color:var(--ink2);overflow-wrap:anywhere}
+.day-next-meta b{color:var(--ink);font-weight:600}
+.day-tally{display:flex;align-items:center;gap:12px;padding:2px 2px 0}
+.day-tally-n{font-family:var(--hand);font-size:29px;font-weight:700;line-height:1.1;color:var(--green)}
+.day-tally-txt{font-size:12.5px;line-height:1.55;color:var(--ink2)}
+.day-tally-txt b{color:var(--ink)}
+.day-progress{height:8px;border:1.3px solid var(--ink);border-radius:99px;background:var(--card);overflow:hidden;margin-top:3px}
+.day-progress>i{display:block;height:100%;background:repeating-linear-gradient(135deg,var(--mint) 0 6px,color-mix(in srgb,var(--mint) 70%,var(--card)) 6px 12px)}
+.day-flow{min-width:0}
+.day-route{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:8px;margin-bottom:17px}
+.day-stop{display:flex;flex-direction:column;min-width:0;padding:8px 10px 9px;border:1.45px solid var(--ink);border-radius:12px 10px 13px 10px;
+  color:var(--ink);text-decoration:none;line-height:1.35;background:color-mix(in srgb,var(--gc,var(--blue)) 15%,var(--card));transition:transform .12s ease,background .12s ease}
+.day-stop:hover{transform:translateY(-1px);background:var(--yellow-soft)}
+.day-stop.is-done{background:color-mix(in srgb,var(--gc,var(--blue)) 9%,var(--card))}
+.day-stop.is-todo{border-style:dashed;background:var(--card)}
+.day-stop.is-now{border-style:solid;border-width:1.8px;background:var(--yellow-soft);box-shadow:3px 3px 0 var(--ink)}
+.day-stop-time{font-size:11.5px;color:var(--ink2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.day-stop-title{font-family:var(--hand);font-size:19px;font-weight:700;line-height:1.28}
+.day-stop-state{font-size:11.5px;font-weight:700;margin-top:1px}
+.day-stop.is-now .day-stop-state{color:var(--red)}
+.day-stop-note{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:12px;line-height:1.48;margin-top:4px;color:var(--ink2);overflow-wrap:anywhere}
+.day-stop-note .tagword{font-weight:700;color:var(--ink)}
+.day-groups{display:grid;gap:14px;min-width:0}
+.day-group{--gc:var(--blue);border:1.5px solid var(--ink);border-radius:14px;background:var(--card);overflow:hidden;min-width:0}
+.day-group[data-stage=morning]{--gc:var(--orange)}.day-group[data-stage=early]{--gc:var(--violet)}
+.day-group[data-stage=inschool]{--gc:var(--blue)}.day-group[data-stage=afterschool]{--gc:var(--mint)}
+.day-group[data-stage=evening]{--gc:var(--violet)}.day-group[data-stage=night]{--gc:var(--blue)}
+.day-group[data-stage=noon]{--gc:var(--mint)}.day-group[data-stage=forenoon]{--gc:var(--orange)}
+.day-group[data-stage=afternoon]{--gc:var(--yellow)}.day-group[data-stage=daytime]{--gc:var(--yellow)}
+.day-group.is-todo{border-style:dashed}
+.day-group.is-done{background:color-mix(in srgb,var(--card) 94%,var(--mint-soft))}
+.day-group.is-now{border-width:1.9px;box-shadow:4px 4px 0 color-mix(in srgb,var(--gc) 42%,transparent)}
+.day-group-head{display:grid;gap:4px;padding:11px 15px 10px;
+  background:color-mix(in srgb,var(--gc) 21%,var(--card));border-bottom:1px solid var(--line);min-width:0}
+.day-group.is-now .day-group-head{background:var(--yellow-soft)}
+.day-group-name{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.day-group-title{font-family:var(--hand);font-size:23px;font-weight:700;line-height:1.2}
+.day-group-time{font-size:12.5px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.day-group-where{font-size:13px;line-height:1.55;color:var(--ink2);overflow-wrap:anywhere}
+.day-group-where b{font-weight:700;color:var(--ink)}
+.day-slots{list-style:none;padding:4px 13px 8px}
+.day-slot{display:grid;grid-template-columns:82px 15px minmax(0,1fr);gap:8px;align-items:start;padding:8px 5px;border-bottom:1px dashed var(--line)}
+.day-slot:last-child{border-bottom:none}
+.day-slot.is-now{background:var(--yellow-soft);border-radius:10px;margin:3px 0;border-bottom-color:transparent}
+.slot-time{font-size:12.5px;line-height:1.65;color:var(--ink2);font-variant-numeric:tabular-nums;white-space:nowrap;padding-top:1px}
+.slot-dot{display:block;width:11px;height:11px;border:1.5px solid var(--ink);border-radius:50%;margin:6px auto 0;background:var(--card)}
+.day-slot.is-recorded .slot-dot{background:var(--green);border-color:var(--green)}
+.day-slot.is-done:not(.is-recorded) .slot-dot{background:var(--line)}
+.day-slot.is-now .slot-dot{background:var(--red);border-color:var(--red);box-shadow:0 0 0 3px color-mix(in srgb,var(--red) 22%,transparent)}
+.slot-body{min-width:0}
+.slot-top{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.slot-title{font-size:15px;font-weight:700;line-height:1.5;overflow-wrap:anywhere}
+.day-slot.is-todo .slot-title{color:var(--ink2)}
+.slot-what{font-size:12px;color:var(--ink2)}
+.slot-place{font-size:13.5px;line-height:1.65;margin-top:1px;overflow-wrap:anywhere}
+.slot-label{display:inline-block;font-size:11.5px;font-weight:700;color:var(--ink2);border:1px solid var(--line);border-radius:4px;padding:0 4px;margin-right:5px;line-height:1.55;background:color-mix(in srgb,var(--card) 70%,transparent)}
+.slot-place.is-tentative{color:var(--ink2)}.slot-place.is-tentative b{font-weight:600}
+.slot-text{font-size:13.5px;line-height:1.68;margin-top:1px;overflow-wrap:anywhere}
+.day-slot.is-todo .slot-text,.day-slot.is-done:not(.is-recorded) .slot-text{color:var(--ink2)}
+.day-slot.is-recorded .slot-text{color:var(--ink)}
+.meal-note{margin-top:6px;padding:6px 9px;border:1.2px solid var(--line);border-radius:9px;background:color-mix(in srgb,var(--mint-soft) 52%,var(--card));font-size:12.5px;line-height:1.65}
+.meal-line{display:flex;flex-wrap:wrap;gap:3px 7px;align-items:center}
+.meal-line b{font-weight:700}.meal-line .sep{color:var(--ink3)}
+.meal-flag{display:inline-block;padding:0 6px;border:1px solid var(--ink);border-radius:999px;background:var(--card);font-size:11.5px}
+.meal-flag.bad{border-color:var(--red);color:var(--red)}
+.meal-why{margin-top:2px;color:var(--ink2);font-size:12px}
+.meal-why summary{cursor:pointer;font-weight:600;color:var(--ink2);width:max-content;max-width:100%}
+.meal-why span{display:block;margin-top:2px;overflow-wrap:anywhere}
+@container (max-width:900px){
+  .day-layout{grid-template-columns:minmax(0,1fr)}
+  .day-glance{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+  .day-now{grid-column:1/-1}
+  .day-next,.day-tally{min-height:100%}
+  .day-route{grid-template-columns:repeat(auto-fit,minmax(112px,1fr))}
+}
+@container (max-width:560px){
+  .day-card{padding-left:15px;padding-right:15px}
+  .day-glance{grid-template-columns:minmax(0,1fr)}
+  .day-route{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .day-slot{grid-template-columns:72px 13px minmax(0,1fr);gap:6px}
+  .day-slots{padding-left:8px;padding-right:8px}
+  .day-group-where{padding:0 3px}
+}
+@media (prefers-reduced-motion:reduce){.day-stop{transition:none}.day-stop:hover{transform:none}}
 footer{text-align:center;font-size:12.5px;color:var(--ink3);margin-top:10px}
 </style>
 </head>
@@ -289,6 +402,15 @@ var NEED_COLOR = {sleep_debt:"var(--violet)", fatigue:"var(--red)", hunger:"var(
 
 function esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g, function(c){ return ESC[c] || c; }); }
 function num(v, d){ var n = Number(v); return isFinite(n) ? n : (d == null ? 0 : d); }
+/* 升学段的旧高中压力面板只属于高中；缺失/脏值沿用旧高中行为，避免页面崩。 */
+function uiStage(snap){
+  var stage = String(((snap || {}).ui || {}).stage || "").trim().toLowerCase();
+  return (stage === "junior" || stage === "college") ? stage : "senior";
+}
+function seniorPressureEnabled(snap){ return uiStage(snap) === "senior"; }
+function tabsFor(snap){
+  return seniorPressureEnabled(snap) ? TABS : TABS.filter(function(t){ return t[0] !== "rank"; });
+}
 function clamp01(v){ return Math.max(0, Math.min(1, num(v, 0))); }
 function pct(v){ return Math.round(clamp01(v) * 100); }
 function hm(t){ var p = String(t == null ? "0:0" : t).split(":"); return (parseInt(p[0],10)||0)*60 + (parseInt(p[1],10)||0); }
@@ -356,6 +478,7 @@ function applySnapshot(d){
 function setBusy(on){ VIEW.busy = !!on; var el = $("refreshBtn"); if(el) el.disabled = !!on; }
 
 function act(name, args, okText){
+  if(name === "intervene" && !seniorPressureEnabled(VIEW.snap)) return;
   var b = bridge();
   if(!b || VIEW.busy) return;
   setBusy(true);
@@ -391,9 +514,9 @@ function tagsHTML(snap){
   if(med && med.drug) out += '<span class="tag">按时吃药 <b>' + esc(med.drug) + "</b></span>";
   return out;
 }
-function tabsHTML(){
+function tabsHTML(snap){
   var out = "";
-  TABS.forEach(function(t){
+  tabsFor(snap).forEach(function(t){
     var on = VIEW.tab === t[0];
     out += '<button class="tab' + (on ? " is-on" : "") + '" type="button" role="tab" aria-selected="' + (on ? "true" : "false") +
       '" data-act="tab" data-tab="' + t[0] + '">' + t[1] + "</button>";
@@ -421,7 +544,7 @@ function nowCard(snap){
   var focus = clamp01((snap.needs || {}).focus);
   var attention = classAttentionLabel(kind, focus);
   if(attention) pills += '<span class="pill p2">' + attention + "</span>";
-  if(String(rhythm.evening || "") === "loose") pills += '<span class="pill p3">今天放学就回家</span>';
+  if(String(rhythm.evening || "") === "loose" && String((snap.ui || {}).stage || "") !== "college") pills += '<span class="pill p3">今天放学就回家</span>';
 
   var left = num(now.left_minutes, 0);
   var sub = hhmm(now.start) + " – " + hhmm(now.end) + " · 还剩 " + left + " 分钟 · 专注 " + Math.round(focus * 100);
@@ -442,7 +565,7 @@ function nowCard(snap){
   return '<section class="card">' +
     '<span class="tape t-pink"></span>' +
     '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--pink)"></span>此刻</div>' +
-    '<div class="card-sub">在校的时间都是排好的</div></div>' +
+    '<div class="card-sub">从早到晚，此刻也有交代</div></div>' +
     '<div class="now-title">' + esc(title) + pills + "</div>" +
     '<div class="now-sub">' + esc(sub) + "</div>" +
     '<div class="bar"><i style="width:' + progress + '%"></i></div>' +
@@ -456,6 +579,169 @@ function nowCard(snap){
       '<span><i class="k-sleep"></i>睡觉</span>' +
     "</div>" +
     "</section>";
+}
+
+/* ============================================================ 今日日程 */
+function dayStatusClass(s){ return s === "now" ? "now" : (s === "done" ? "done" : (s === "todo" ? "todo" : "mixed")); }
+function dayTone(id){
+  return ({early:"violet", morning:"orange", forenoon:"orange", inschool:"blue", noon:"mint",
+    afternoon:"yellow", afterschool:"mint", evening:"violet", night:"blue", daytime:"yellow"})[id] || "blue";
+}
+function slotTitle(row){
+  row = row || {};
+  if(row.kind === "class" && row.what && row.what !== "上课") return String(row.what);
+  return String(row.name || row.what || "安排");
+}
+function dayProofBadge(row){
+  row = row || {};
+  var text = String(row.evidence_label || "");
+  if(row.is_recorded) return '<span class="day-badge ok">✓ ' + esc(text || "生活记录") + "</span>";
+  var cls = row.status === "now" ? "now" : (row.certainty === "tentative" ? "tentative" : "plan");
+  var mark = row.status === "now" ? "● " : "○ ";
+  return '<span class="day-badge ' + cls + '">' + mark + esc(text || (row.status === "todo" ? "计划 · 尚未发生" : "暂无生活记录")) + "</span>";
+}
+function mealHTML(row){
+  var m = row && row.meal;
+  if(!m || typeof m !== "object") return "";
+  var facts = [];
+  if(m.dish) facts.push('<b class="dish">' + esc(m.dish) + "</b>");
+  if(m.venue) facts.push('<span class="venue">' + esc(m.venue) + "</span>");
+  var p = Number(m.price);
+  if(m.price != null && m.price !== "" && isFinite(p)) facts.push('<span class="price">' + esc(money(p)) + "</span>");
+  var line = '<div class="meal-line"><span>这顿</span>' + facts.join('<span class="sep">·</span>') + "</div>";
+  var flags = "";
+  var q = Number(m.quality);
+  if(m.quality != null && m.quality !== "" && isFinite(q)) flags += '<span class="meal-flag">品质 ' + Math.round(clamp01(q) * 100) + " / 100</span>";
+  if(m.taste) flags += '<span class="meal-flag">口味 · ' + esc(m.taste) + "</span>";
+  if(m.poor === true) flags += '<span class="meal-flag bad">这顿不太满意</span>';
+  if(m.defect != null && String(m.defect).trim() !== "" && m.defect !== false) flags += '<span class="meal-flag bad">小插曲 · ' + esc(m.defect) + "</span>";
+  if(flags) line += '<div class="meal-line" style="margin-top:4px">' + flags + "</div>";
+  if(m.reason) line += '<details class="meal-why"><summary>为什么吃这个</summary><span>' + esc(m.reason) + "</span></details>";
+  return '<div class="meal-note">' + line + "</div>";
+}
+function slotRowHTML(row){
+  var st = dayStatusClass(row.status);
+  var cls = "day-slot is-" + st + (row.is_recorded ? " is-recorded" : "");
+  var title = slotTitle(row);
+  var loc = String(row.location || "未记录");
+  var action = String(row.activity || "").trim();
+  var out = '<li class="' + cls + '" data-status="' + st + '">' +
+    '<span class="slot-time">' + esc(hhmm(row.start)) + "–" + esc(hhmm(row.end)) + "</span>" +
+    '<span class="slot-dot" aria-hidden="true"></span><div class="slot-body">' +
+    '<div class="slot-top"><span class="slot-title">' + esc(title) + "</span>";
+  if(row.kind === "class" && row.name && title !== String(row.name)) out += '<span class="slot-what">' + esc(row.name) + "</span>";
+  out += dayProofBadge(row) + "</div>";
+  out += '<div class="slot-place' + (loc === "待定" ? " is-tentative" : "") + '"><span class="slot-label">在哪</span>' +
+    (loc === "待定" ? '<b>' + esc(loc) + "</b>" : esc(loc)) + "</div>";
+  if(row.is_recorded){
+    if(action) out += '<div class="slot-text">' + esc(action) + "</div>";
+  } else if(action && action !== title && row.certainty !== "tentative"){
+    out += '<div class="slot-text">' + esc(action) + "</div>";
+  } else if(row.status === "now"){
+    out += '<div class="slot-text">' + esc(row.certainty === "tentative" ? "这段时间先留给自己，具体做什么、去哪里还没有定。" : "按今天的日程正在过这一段，目前还没有具体的生活记录。") + "</div>";
+  }
+  if(row.meal) out += mealHTML(row);
+  return out + "</div></li>";
+}
+function stageGroupHTML(g){
+  var status = dayStatusClass(g.status);
+  var badgeCls = status === "now" ? "now" : (status === "todo" ? "plan" : (g.is_recorded ? "ok" : "plan"));
+  var tone = dayTone(g.id);
+  var out = '<article class="day-group is-' + status + '" id="day-' + esc(g.id) + '" data-stage="' + esc(g.id) + '" style="--gc:var(--' + tone + ')" aria-label="' + esc(g.title) + " " + esc(g.time) + '">' +
+    '<div class="day-group-head"><div class="day-group-name"><span class="day-group-title">' + esc(g.title) + "</span>" +
+    '<span class="day-group-time">' + esc(g.time) + "</span>" +
+    '<span class="day-badge ' + badgeCls + '">' + esc(g.status_label || "") + (g.is_recorded ? " · " + num(g.recorded_count, 0) + " 条记录" : "") + "</span></div>" +
+    '<div class="day-group-where"><b>在哪</b>　' + esc(g.location || "未记录") + "</div></div><ol class=\"day-slots\">";
+  (g.rows || []).forEach(function(row){ out += slotRowHTML(row); });
+  return out + "</ol></article>";
+}
+function profileChips(info){
+  info = info || {};
+  var out = "", major = info.major_label || info.major || "";
+  if(info.stage_label) out += '<span class="day-chip">' + esc(info.stage_label) + "</span>";
+  if(info.grade_label) out += '<span class="day-chip">' + esc(info.grade_label) + "</span>";
+  if(major) out += '<span class="day-chip major">' + esc(major) + "</span>";
+  if(info.semester_label) out += '<span class="day-chip sem">校历 · ' + esc(info.semester_label) + "</span>";
+  return out;
+}
+function scheduleCard(snap){
+  var ui = snap.ui || {};
+  var rows = Array.isArray(ui.schedule) ? ui.schedule : [];
+  var stages = Array.isArray(ui.day_stages) ? ui.day_stages : [];
+  var out = '<section class="card day-card" id="todaySchedule" aria-labelledby="scheduleTitle"><span class="tape t-blue"></span>' +
+    '<div class="card-head"><div class="card-title" id="scheduleTitle"><span class="dot" style="background:var(--orange)"></span>今日日程</div>' +
+    '<div class="card-sub">几点、在哪、做什么，从早到晚一条看全</div></div>';
+  var chips = profileChips(ui);
+  if(chips) out += '<div class="day-profile">' + chips + "</div>";
+  if(!rows.length) return out + '<div class="empty">今天的日程还没排出来。</div></section>';
+  var nowRow = null, nowIndex = -1, nextRow = null;
+  rows.forEach(function(row, i){ if(!nowRow && row.status === "now"){ nowRow = row; nowIndex = i; } });
+  if(nowIndex >= 0){
+    for(var i = nowIndex + 1; i < rows.length; i++){ if(rows[i].status === "todo"){ nextRow = rows[i]; break; } }
+  } else {
+    rows.some(function(row){ if(row.status === "todo"){ nextRow = row; return true; } return false; });
+  }
+  var heroClass = "is-active", eyebrow = "", heroTitle = "", heroWhere = "", heroDo = "", heroFoot = "";
+  if(nowRow){
+    var recorded = !!nowRow.is_recorded;
+    heroClass = recorded ? "is-recorded" : "is-planned";
+    eyebrow = "<span>此刻 · " + esc(hhmm(nowRow.start)) + "–" + esc(hhmm(nowRow.end)) + "</span>";
+    if(num(nowRow.left_min, 0) > 0) eyebrow += "<span>还剩 " + num(nowRow.left_min, 0) + " 分钟</span>";
+    heroTitle = slotTitle(nowRow);
+    heroWhere = String(nowRow.location || "未记录");
+    heroDo = String(nowRow.activity || "");
+    if(!recorded && (!heroDo || heroDo === heroTitle || nowRow.certainty === "tentative")){
+      heroDo = nowRow.certainty === "tentative" ? "这段留给自己，具体做什么、去哪里还没有定。" : "正按今天的日程过这一段，目前还没有具体的生活记录。";
+    }
+    heroFoot = dayProofBadge(nowRow) + (recorded && nowRow.record_at ? '<span class="day-record-time">' + esc(clockText(nowRow.record_at)) + " 记下的这一笔</span>" : "");
+  } else if(nextRow){
+    heroClass = "is-rest"; eyebrow = "<span>此刻</span>"; heroTitle = "此刻在休息";
+    heroDo = "现在不在日程时段里，下一段安排还没开始，先好好歇着。";
+    heroFoot = '<span class="day-badge plan">○ 此刻暂无具体安排</span>';
+  } else {
+    heroClass = "is-rest"; eyebrow = "<span>今天</span>"; heroTitle = "今天的日程走到这里";
+    heroDo = "今天的安排都过去了，接下来把时间留给休息。";
+    heroFoot = '<span class="day-badge plan">今天安排已走完</span>';
+  }
+  var recordedCount = rows.filter(function(row){ return !!row.is_recorded; }).length;
+  var doneCount = rows.filter(function(row){ return row.status === "done"; }).length;
+  var donePct = Math.round(doneCount / rows.length * 100);
+  var glance = '<aside class="day-glance"><div class="day-now ' + heroClass + '">' +
+    '<div class="day-eyebrow">' + eyebrow + "</div>" +
+    '<div class="day-now-title">' + esc(heroTitle) + "</div>" +
+    (heroWhere ? '<div class="day-now-where"><span>在哪</span>' + esc(heroWhere) + "</div>" : "") +
+    '<div class="day-now-do' + (nowRow && !nowRow.is_recorded ? " is-plan" : "") + '">' + esc(heroDo) + "</div>" +
+    '<div class="day-now-foot">' + heroFoot + "</div></div>";
+  if(nextRow){
+    glance += '<div class="day-next"><div class="day-next-label"><span>接下来</span><span>' + esc(hhmm(nextRow.start)) + "–" + esc(hhmm(nextRow.end)) + "</span></div>" +
+      '<div class="day-next-title">' + esc(slotTitle(nextRow)) + "</div>" +
+      '<div class="day-next-meta"><b>在哪</b>　' + esc(nextRow.location || "待定") + "<br><b>计划</b>　" + esc(nextRow.activity || nextRow.what || "按日程安排") + "</div>" +
+      '<div style="margin-top:7px">' + dayProofBadge(nextRow) + "</div></div>";
+  } else {
+    glance += '<div class="day-next"><div class="day-next-label"><span>接下来</span></div><div class="day-next-title">没有下一项安排了</div><div class="day-next-meta">剩下的时间留给休息，不用再赶日程。</div></div>';
+  }
+  glance += '<div class="day-tally"><div><div class="day-tally-n">' + recordedCount + ' <span style="font-size:13px;font-family:var(--body);font-weight:600">条</span></div>' +
+      '<div class="day-tally-txt">已入账的<b>生活记录</b></div></div>' +
+    '<div style="flex:1;min-width:0"><div class="day-tally-txt">今天已走过 <b>' + doneCount + " / " + rows.length + "</b> 个时段</div>" +
+      '<div class="day-progress" role="img" aria-label="今日时段完成进度 ' + donePct + '%"><i style="width:' + donePct + '%"></i></div></div></div></aside>';
+  var route = '<nav class="day-route" aria-label="今日时段总览">';
+  stages.forEach(function(g){
+    var st = dayStatusClass(g.status), recordedRows = (g.rows || []).filter(function(row){ return !!row.is_recorded; });
+    var pick = recordedRows.length ? recordedRows[recordedRows.length - 1] : null;
+    var note = pick ? String(pick.activity || pick.evidence || "生活记录") : String(g.activity || g.what || "按日程安排");
+    var tag = pick ? "记录" : (g.planned ? "计划" : "安排");
+    route += '<a class="day-stop is-' + st + '" href="#day-' + esc(g.id) + '" data-stage="' + esc(g.id) + '" style="--gc:var(--' + dayTone(g.id) + ')"' +
+      (st === "now" ? ' aria-current="time"' : "") + ' title="' + esc(g.title + " " + g.time + "：" + note) + '">' +
+      '<span class="day-stop-time">' + esc(g.time) + "</span><span class=\"day-stop-title\">" + esc(g.title) + "</span>" +
+      '<span class="day-stop-state">' + esc(g.status_label || "") + "</span>" +
+      '<span class="day-stop-note"><span class="tagword">' + tag + "</span> · " + esc(note) + "</span></a>";
+  });
+  route += "</nav>";
+  var groups = '<div class="day-groups">';
+  stages.forEach(function(g){ groups += stageGroupHTML(g); });
+  groups += "</div>";
+  out += '<div class="day-layout">' + glance + '<div class="day-flow">' + route + groups + "</div></div>";
+  return out + "</section>";
 }
 
 /* ============================================================ 她的想法 */
@@ -580,6 +866,7 @@ function sayCard(snap){
 }
 
 /* ============================================================ 课表 */
+function weekIsCollege(week){ return String((week && week.stage) || "") === "college"; }
 function bandRows(days){
   var bands = [], seen = {};
   (days || []).slice(0, 5).forEach(function(day){
@@ -593,7 +880,7 @@ function bandRows(days){
   });
   return bands;
 }
-function cellFor(day, band, todayISO, examDays){
+function cellFor(day, band, todayISO, examDays, college){
   var home = !!day.home;
   var hit = null;
   (day.slots || []).forEach(function(s){ if(String(s.name || "") === band.name) hit = s; });
@@ -601,7 +888,7 @@ function cellFor(day, band, todayISO, examDays){
   var isExam = (examDays || []).indexOf(String(day.date || "")) >= 0;
   if(!hit){
     return '<div class="cell' + (home ? " home" : "") + (isToday ? " today" : "") + '">' +
-      (home ? "在家" : "—") + "</div>";
+      (home ? (college ? "无课" : "在家") : "—") + "</div>";
   }
   var text = hit.subject || (hit.kind === "study" ? "自习" : "—");
   var cls = "cell" + (isToday ? " today" : "") + (isExam ? " exam" : "") + (isHot(text) ? " hot" : "");
@@ -614,6 +901,7 @@ function weekTableHTML(week, todayISO, compact){
   // 窄栏里放不下七天：只画周一到周五，周末用一行「在家」收掉
   var days = compact ? all.slice(0, 5) : all;
   var bands = bandRows(days);
+  var college = weekIsCollege(week);
   var examDays = week.exam_days || [];
   var out = '<table class="tt"><thead><tr><th></th>';
   days.forEach(function(d){
@@ -623,19 +911,24 @@ function weekTableHTML(week, todayISO, compact){
   out += "</tr></thead><tbody>";
   bands.forEach(function(band){
     out += "<tr><td>" + esc(band.name) + "</td>";
-    days.forEach(function(d){ out += "<td>" + cellFor(d, band, todayISO, examDays) + "</td>"; });
+    days.forEach(function(d){ out += "<td>" + cellFor(d, band, todayISO, examDays, college) + "</td>"; });
     out += "</tr>";
   });
   out += "<tr><td>周末</td>";
   if(compact){
-    var weekendHome = all.slice(5).some(function(d){ return d.home; });
-    out += '<td colspan="' + days.length + '"><div class="cell' + (weekendHome ? " home" : "") + '">' +
-      (weekendHome ? "周六 · 周日 在家" : "照常上课") + "</div></td>";
+    var tail = all.slice(5), weekendHome = tail.some(function(d){ return d.home; });
+    var weekendLabel;
+    if(college){
+      // 大学没课不等于回家：周末只是没有排课，地点和安排不替她写死。
+      weekendLabel = tail.length && tail.every(function(d){ return d.home; }) ? "周六 · 周日 无课，自由安排" :
+        tail.map(function(d){ return String(d.label || "") + (d.home ? " 无课" : " 有课"); }).join(" · ");
+    } else weekendLabel = weekendHome ? "周六 · 周日 在家" : "照常上课";
+    out += '<td colspan="' + days.length + '"><div class="cell' + (weekendHome ? " home" : "") + '">' + esc(weekendLabel) + "</div></td>";
   } else {
     days.forEach(function(d){
       var isToday = String(d.date || "") === todayISO;
       out += '<td><div class="cell' + (d.home ? " home" : "") + (isToday ? " today" : "") + '">' +
-        (d.home ? "在家" : "—") + "</div></td>";
+        (d.home ? (college ? "无课" : "在家") : "—") + "</div></td>";
     });
   }
   out += "</tr>";
@@ -644,9 +937,13 @@ function weekTableHTML(week, todayISO, compact){
 function miniWeekCard(snap){
   var week = VIEW.week || snap.week || {};
   var todayISO = dayOf((snap.now || {}).at || "");
+  var wkParts = [];
+  if(week.stage_label) wkParts.push(String(week.stage_label));
+  if(week.major) wkParts.push(String(week.major));
+  wkParts.push("第 " + num(week.week_no || VIEW.weekNo, 1) + " 周");
   return '<section class="card"><span class="tape t-pink"></span>' +
     '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--violet)"></span>这周课表</div>' +
-    '<div class="card-sub">第 ' + num(week.week_no || VIEW.weekNo, 1) + " 周</div></div>" +
+    '<div class="card-sub">' + esc(wkParts.join(" · ")) + "</div></div>" +
     weekTableHTML(week, todayISO, true) +
     '<div class="week-nav"><button class="btn ghost" type="button" data-act="tab" data-tab="week">看整周 →</button></div>' +
     "</section>";
@@ -701,9 +998,10 @@ function notebookCard(snap){
 
 /* ============================================================ 今日页 */
 function panelToday(snap){
+  // 今日日程是主看点：先铺全天主轴，再进入原来的此刻、打算、体征、关系等功能区。
   var left = nowCard(snap) + intentCard(snap) + vitalsCard(snap) + eventsCard(snap);
   var side = sayCard(snap) + miniWeekCard(snap) + notebookCard(snap) + peopleMiniCard(snap) + recallCard(snap);
-  return '<div class="cols"><div class="col">' + left + '</div><div class="col side">' + side + "</div></div>";
+  return scheduleCard(snap) + '<div class="cols"><div class="col">' + left + '</div><div class="col side">' + side + "</div></div>";
 }
 
 /* ============================================================ 课表页 */
@@ -712,9 +1010,11 @@ function panelWeek(snap){
   var todayISO = dayOf((snap.now || {}).at || "");
   var no = num(week.week_no || VIEW.weekNo, 1);
   var total = num(week.total_weeks || VIEW.weekTotal, 20);
+  var college = weekIsCollege(week);
   var out = '<section class="card"><span class="tape t-pink"></span>' +
     '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--violet)"></span>第 ' + no + " 周课表</div>" +
     '<div class="card-sub">共 ' + total + " 周 · 标红的是考试日</div></div>" +
+    '<div class="day-profile">' + profileChips(week) + "</div>" +
     '<div class="week-nav">' +
       '<button class="btn" type="button" data-act="week" data-no="' + (no - 1) + '"' + (no <= 1 ? " disabled" : "") + ">← 上一周</button>" +
       '<button class="btn" type="button" data-act="week" data-no="' + (no + 1) + '"' + (no >= total ? " disabled" : "") + ">下一周 →</button>" +
@@ -724,10 +1024,10 @@ function panelWeek(snap){
   var days = week.days || [];
   out += '<section class="card alt"><span class="tape t-blue"></span>' +
     '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--blue)"></span>这一周每天怎么过</div>' +
-    '<div class="card-sub">周末没有课，时间都归她自己</div></div>';
+    '<div class="card-sub">' + (college ? "没排课的时间，由她自己安排" : "周末没有课，时间都归她自己") + '</div></div>';
   days.forEach(function(d){
     out += '<div class="mem"><div class="mh"><b>' + esc(d.label) + "</b><span>" + esc(d.date) + "</span>" +
-      '<span>' + (d.home ? "在家的一天" : "上课") + "</span></div>" +
+      '<span>' + (d.home ? (college ? "无课，自由安排" : "在家的一天") : (college ? "有课" : "上课")) + "</span></div>" +
       '<div class="mt">' + (d.slots || []).map(function(s){
         return esc(hhmm(s.start)) + " " + esc(s.subject || s.name);
       }).join(" · ") + "</div></div>";
@@ -767,6 +1067,7 @@ function chartSVG(exams){
     '<div class="legend"><span><i style="background:var(--orange)"></i>总分</span><span><i style="background:var(--violet)"></i>名次（越低越好）</span></div>';
 }
 function panelRank(snap){
+  if(!seniorPressureEnabled(snap)) return "";
   var exams = (snap.exams || []).slice();
   var rules = snap.rules || {};
   var out = '<section class="card"><span class="tape t-violet"></span>' +
@@ -831,9 +1132,11 @@ function panelMemory(snap){
 function toolsCard(snap){
   var actions = snap.actions || [];
   var meta = snap.meta || {}, llm = snap.llm || {}, ui = snap.ui || {};
+  var senior = seniorPressureEnabled(snap);
+  if(!senior) actions = [];
   var out = '<section class="card alt"><span class="tape"></span>' +
     '<div class="card-head"><div class="card-title"><span class="dot" style="background:var(--yellow)"></span>动手改一改</div>' +
-    '<div class="card-sub">手动推进和干预</div></div>' +
+    '<div class="card-sub">' + (senior ? "手动推进和干预" : "手动推进此刻") + '</div></div>' +
     '<div class="tools">' +
     '<div class="row"><span class="lbl">推进</span>' +
       '<button class="btn" type="button" id="refreshBtn" data-act="refresh" data-mode="tick"' + (VIEW.busy ? " disabled" : "") + ">推进到此刻</button>" +
@@ -862,7 +1165,8 @@ function toolsCard(snap){
 function render(){
   var snap = VIEW.snap;
   var tabs = $("tabs");
-  tabs.innerHTML = tabsHTML();
+  if(snap && !snap.error && !seniorPressureEnabled(snap) && VIEW.tab === "rank") VIEW.tab = "today";
+  tabs.innerHTML = tabsHTML(snap);
   if(!snap){
     $("view").innerHTML = '<div class="card"><div class="empty">正在翻开本子……</div></div>';
     return;
@@ -882,7 +1186,7 @@ function render(){
   var body = "";
   if(VIEW.tab === "today") body = panelToday(snap) + toolsCard(snap);
   else if(VIEW.tab === "week") body = panelWeek(snap);
-  else if(VIEW.tab === "rank") body = panelRank(snap);
+  else if(VIEW.tab === "rank") body = seniorPressureEnabled(snap) ? panelRank(snap) : "";
   else if(VIEW.tab === "people") body = panelPeople(snap);
   else body = panelMemory(snap);
   $("view").innerHTML = body;
@@ -908,6 +1212,7 @@ document.addEventListener("click", function(ev){
   }
 });
 function act2(name, args, okText){
+  if(name === "intervene" && !seniorPressureEnabled(VIEW.snap)) return;
   var b = bridge();
   if(!b || VIEW.busy) return;
   setBusy(true);

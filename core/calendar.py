@@ -288,12 +288,13 @@ def career_date(state: WorldState) -> Optional[date]:
     return start + timedelta(days=day_no - 1)
 
 
-def semester_label(term: int) -> str:
-    """term 1..6 -> 高一上 / 高一下 / … / 高三下。"""
-    t = max(1, min(TOTAL_TERMS, int(term or 1)))
-    grade = (t + 1) // 2
+def semester_label(term: int, stage: str = "senior") -> str:
+    """按学段把学期编号写成 初一上…/高一上…/大一上…；省略学段保持旧高中口径。"""
+    from .stages import grade_label, max_grade, normalize_stage
+    st = normalize_stage(stage)
+    t = max(1, min(max_grade(st) * 2, int(term or 1)))
     half = 1 if t % 2 == 1 else 2
-    return "%s%s" % (GRADE_LABEL.get(grade, "高一"), TERM_LABEL.get(half, "上"))
+    return "%s%s" % (grade_label(st, (t + 1) // 2), TERM_LABEL.get(half, "上"))
 
 
 def advance_day(state: WorldState) -> List[str]:
@@ -303,7 +304,12 @@ def advance_day(state: WorldState) -> List[str]:
     那些属于引擎与仿真层。
     """
     notes: List[str] = []
+    from .stages import max_grade, normalize_stage, stage_of_state
     career: Career = state.career
+    stage = normalize_stage(getattr(career, "stage", None) or stage_of_state(state))
+    total_terms = max_grade(stage) * 2
+    if stage == "college":
+        career.stage = stage
     start = _career_start(state) or semester_start_for(date.today())
     career.semester_start = start.isoformat()
 
@@ -313,21 +319,22 @@ def advance_day(state: WorldState) -> List[str]:
     week = (nxt - start).days // 7 + 1
 
     if week > int(career.total_weeks or SEMESTER_WEEKS):
-        if int(career.term or 1) >= TOTAL_TERMS:
-            # 高三下读完：停在最后一个学期，不再滚动
+        if int(career.term or 1) >= total_terms:
+            # 该学段读满（初中/高中三年、大学四年）：停在最后一个学期，不越出学段。
             career.week_no = int(career.total_weeks or SEMESTER_WEEKS)
             career.semester_start = start.isoformat()
-            if "高中三年结束了" not in notes:
-                notes.append("高中三年结束了")
+            end_note = {"junior": "初中三年结束了", "senior": "高中三年结束了", "college": "大学四年结束了"}[stage]
+            if end_note not in notes:
+                notes.append(end_note)
             return notes
-        old_label = semester_label(career.term)
+        old_label = semester_label(career.term, stage)
         start = next_semester_start(start)
-        career.term = min(TOTAL_TERMS, int(career.term or 1) + 1)
+        career.term = min(total_terms, int(career.term or 1) + 1)
         career.grade = (career.term + 1) // 2
         career.semester_start = start.isoformat()
         career.week_no = 1
         career.day_no = 1
-        notes.append("%s 结束了，进入%s" % (old_label, semester_label(career.term)))
+        notes.append("%s 结束了，进入%s" % (old_label, semester_label(career.term, stage)))
         return notes
 
     if week != int(career.week_no or 1):

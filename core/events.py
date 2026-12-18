@@ -102,6 +102,28 @@ _ARCH: Dict[str, Dict[str, Any]] = {
         "weight": 1.0,
         "tags": ("课堂", "顺利"),
     },
+    "class_banter": {
+        "kind": "课堂",
+        "base": 1.10,
+        "mul": (("mood", 0.35, 0.80), ("fatigue", -0.25, 0.70)),
+        "templates": (
+            "{t}课上，{d}",
+            "{t}课老师一转身，{d}",
+            "快下{t}课的时候，{d}",
+        ),
+        "details": (
+            "后排传下来一颗薄荷糖，我伸手没接住，糖滚到过道里，前面的人头都没低就捡走了",
+            "老师问有没有人愿意试试，前排齐刷刷低头，后排有人举手，老师刚露出笑容，那人问厕所在哪边",
+            "同桌把橡皮刻了个章，往我手背上盖了三下，盖出来像只瘸腿小猫，我俩研究了半节课也没找回原图",
+            "窗台飞来一只鸽子，全班脑袋跟着它转，老师自己也回头看了一眼，说‘让它听完这一节’",
+            "我在课本边角画了只打瞌睡的猫，同桌给它添了副眼镜，越看越像讲台上那位，吓得我赶紧拿袖子盖住",
+            "后排的纸青蛙先跳进了粉笔盒，老师拿粉笔时愣了一下，后来全程用那根断粉笔写完了板书",
+        ),
+        "effect": {"mood": 0.035, "stress": -0.012, "focus": -0.005},
+        "valence": (0.10, 0.45),
+        "weight": 1.25,
+        "tags": ("课堂", "走神", "乐子"),
+    },
     "class_weak": {
         "kind": "课堂",
         "base": 0.95,
@@ -160,6 +182,24 @@ _ARCH: Dict[str, Dict[str, Any]] = {
         "tags": ("课堂", "小测", "考试"),
     },
     # ---- 学业
+    "study_casual": {
+        "kind": "学业",
+        "base": 1.05,
+        "mul": (("mood", 0.35, 0.75), ("stress", -0.25, 0.90)),
+        "templates": ("{d}",),
+        "details": (
+            "自习课把作业翻出来，写了两行就开始给草稿纸边上的小人添表情",
+            "和同桌比赛谁能把橡皮立在桌上更久，最后是被后排借尺子的打断的",
+            "错题本翻了两页，发现上次夹在里面的糖纸还没扔，干脆顺手夹进新的一页",
+            "作业还剩最后一道，我盯着它看了三分钟，最后决定先把笔袋拉链拉好",
+            "在草稿本上画了一整排椅子，越画越像班里每个人，同桌凑过来一眼认出了班主任",
+            "晚自习前十分钟把不会的题圈出来，后面挑着问了两道，合上本子就开始看窗外的树影",
+        ),
+        "effect": {"mood": 0.025, "stress": -0.018, "fatigue": 0.012},
+        "valence": (0.02, 0.32),
+        "weight": 1.05,
+        "tags": ("学业", "自习", "松弛"),
+    },
     "study_homework": {
         "kind": "学业",
         "base": 1.00,
@@ -355,8 +395,8 @@ _ARCH: Dict[str, Dict[str, Any]] = {
 
 #: 场景 -> 候选原型
 _SCENE_ARCH: Dict[str, Tuple[str, ...]] = {
-    "class": ("class_strong", "class_weak", "class_drag", "class_quiz"),
-    "study": ("study_homework", "study_grind", "study_pressure"),
+    "class": ("class_strong", "class_banter", "class_weak", "class_drag", "class_quiz"),
+    "study": ("study_casual", "study_homework", "study_grind", "study_pressure"),
     "meal": ("meal_canteen", "meal_light"),
     "break": ("life_free", "life_phone"),
     "nap": ("life_nap", "life_phone"),
@@ -474,6 +514,14 @@ def _arch_weight(key: str, state: WorldState, subject: Optional[str], ctx: Dict[
         if only and subject not in only:
             continue
         weight *= float(mul)
+    # 低压档不是把烦恼藏起来，而是让日常的大头真的落在能喘气的事上：
+    # 听不懂不拿来反复惩罚，基本的学习习惯与走神/乐子保留。
+    if str(getattr(getattr(state, "meta", None), "difficulty", "")) == "easy":
+        weight *= {"class_weak": 0.16, "class_drag": 0.30, "class_quiz": 0.06,
+                   "study_pressure": 0.035, "study_homework": 0.45,
+                   "study_grind": 0.50, "class_banter": 1.25, "study_casual": 1.30}.get(key, 1.0)
+    if subject in ("体育", "音乐", "美术") and key in ("class_weak", "class_quiz"):
+        weight *= 0.12
     if key in _recent_archs(state):  # 近用避让：刚说过的事先冷一冷
         weight *= 0.25
     return max(0.0, weight)
@@ -506,7 +554,9 @@ def _render(r: random.Random, spec: Dict[str, Any], subject: Optional[str], used
         for detail in details:
             for extra in (extras if extras else ("",)):
                 text = _fill(template, subject, detail, extra, habit)
-                if text not in used:
+                # 同一件小事换个开头也不算新鲜；按整条细节避重。
+                detail_seen = bool(detail) and any(detail in old for old in used)
+                if text not in used and not detail_seen:
                     pairs.append((template, detail, extra))
     if not pairs:  # 池子被用光了，允许复读（但不会在同一时段内复读）
         for template in templates:

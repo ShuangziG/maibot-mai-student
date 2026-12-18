@@ -539,8 +539,14 @@ def _rng(beat: Any, state: Any):
         seed = 0
     cues = getattr(beat, "cues", None)
     echo = bool(cues.get("echo")) if isinstance(cues, Mapping) else False
+    # 同一天常有多个自由/自习时段，slot_id 一样；把开始时刻也编进坐标，
+    # 不同钟点的走神和打瞌睡才有各自的落点，不会每节都复读同一句。
+    start = str(cues.get("slot_start") or "") if isinstance(cues, Mapping) else ""
+    day_no = _get(state, "career", "day_no", default=0) or 0
+    subject = str(getattr(beat, "subject", "") or "")
     return rng_for(seed, "beat_fallback",
                    str(getattr(beat, "slot_id", "") or ""),
+                   start, str(day_no), subject,
                    str(getattr(beat, "anomaly", "") or ""),
                    "echo" if echo else "main")
 

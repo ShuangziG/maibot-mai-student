@@ -185,9 +185,17 @@ def parse_hhmm(text: Any) -> Optional[int]:
 
 def plan_of(state: Any, day: date, cfg: Any = None) -> str:
     try:
-        return calendar_mod.day_plan_kind(day, state, cfg)
-    except Exception:  # noqa: BLE001 - 校历坏了也别让作息层崩
-        return clock.day_kind(_difficulty(state), day.weekday())
+        from .stages import stage_of_state
+        stage = stage_of_state(state)
+        if stage == "senior":
+            return calendar_mod.day_plan_kind(day, state, cfg)
+        from ..sim import campus_runtime
+        return campus_runtime.plan_kind_for(state, day, cfg)
+    except Exception:  # noqa: BLE001 - 旧高中兜底
+        try:
+            return calendar_mod.day_plan_kind(day, state, cfg)
+        except Exception:
+            return clock.day_kind(_difficulty(state), day.weekday())
 
 
 def is_home_day(state: Any, day: date, cfg: Any = None) -> bool:
@@ -208,7 +216,19 @@ def default_bedtime(state: Any, day: date, plan: Optional[str] = None,
     基线时刻可以在配置里改（school_bedtime / home_bedtime）。
     """
     plan = plan or plan_of(state, day, cfg)
+    from .stages import stage_of_state
+    stage = stage_of_state(state)
     home = clock.is_home_plan(plan)
+    if stage == "college":
+        # 宿舍熄灯是外部边界：23:30 断电，熬夜的念头不能把断电从一天里抹掉。
+        # 没课的日子仍可夜猫一点，但默认入睡落在宿舍熄灯窗口内。
+        r = rng_for(_seed(state), day.isoformat(), "rhythm", "bedtime")
+        cutoff = 23 * 60 + 30
+        configured = parse_hhmm(_rc(cfg, "home_bedtime", "")) if home else None
+        base = configured if configured is not None and 22 * 60 + 30 <= configured <= cutoff else 22 * 60 + 50
+        owl = any(("夜猫" in t) or ("熬夜" in t) for t in _tags(state))
+        minutes = base + int(jitter(r, -10.0, 10.0)) + (8 if owl else 0) + int(12 * _fatigue(state))
+        return _clamp(minutes, 22 * 60 + 45, cutoff)
     fallback = _NIGHT_BASE_HOME if home else _NIGHT_BASE_SCHOOL
     configured = _rc(cfg, "home_bedtime" if home else "school_bedtime", "")
     base = parse_hhmm(configured) or fallback
@@ -242,9 +262,11 @@ def default_evening(state: Any, day: date, cfg: Any = None) -> str:
 
     制度只管在校那一段。第七节下课以后是她的时间：累不累、压力大不大、
     脑子清不清醒、明天有没有考试，都会影响她今天愿不愿意留在学校。
-    配置可以把它钉死（school / loose）；auto 就是让她自己决定。
+    配置可以把它钉死（上晚自习 / 放学回家）；自动就是让她自己决定。
+    配置值是中文（下拉框直接显示），这里统一翻回内部 token；旧英文值照旧认。
     """
-    mode = str(_rc(cfg, "evening_mode", "auto") or "auto").strip().lower()
+    raw = str(_rc(cfg, "evening_mode", "") or "").strip()
+    mode = {"自动": "auto", "上晚自习": "school", "放学回家": "loose"}.get(raw, raw.lower())
     if mode in clock.EVENING_MODES:
         return mode
     if clock.is_boarding(_difficulty(state)):
@@ -298,8 +320,12 @@ def default_wake(state: Any, day: date, cfg: Any = None) -> int:
     # 昨晚可能是 23:xx（当天轴）也可能是 01:xx（次日轴），取模回到「今天几点」
     wake = (prev + int(hours * 60)) % clock.MINUTES_PER_DAY
     # 上限只由配置决定：周末就该能睡懒觉，不必因为「明天要上学」提前叫醒今天
-    ceil = _minute_setting(cfg, "home_wake_latest", 10 * 60 + 30)
+    from .stages import stage_of_state
+    _college = stage_of_state(state) == "college"
+    ceil = _minute_setting(cfg, "home_wake_latest", (12 * 60 if _college else 10 * 60 + 30))
     ceil = _clamp(ceil, 8 * 60, clock.HOME_WAKE_CEIL)
+    if _college:
+        ceil = max(ceil, 11 * 60 + 30)
     floor = _clamp(_minute_setting(cfg, "home_wake_earliest", 8 * 60),
                    clock.HOME_WAKE_FLOOR, ceil)
     return _clamp(wake, floor, ceil)
@@ -320,6 +346,10 @@ def bounds(state: Any, day: date, cfg: Any = None) -> Dict[str, int]:
     rec = _stored(state, day) or {}
     bedtime = int(rec["bedtime"]) if isinstance(rec.get("bedtime"), int) else \
         default_bedtime(state, day, plan, cfg)
+    # 旧存档或旧模型决策可能记了 00:xx；宿舍断电边界对它们同样生效。
+    from .stages import stage_of_state
+    if stage_of_state(state) == "college":
+        bedtime = min(bedtime, 23 * 60 + 30)
     # 起床不存：它只由「昨晚几点睡 + 睡多久」决定。存下来会出现
     # 「昨晚改到 01:40 才睡，今天仍按改之前的 09:09 起」这种自相矛盾的账。
     wake = default_wake(state, day, cfg) if home else 0
@@ -384,7 +414,10 @@ def set_bedtime(state: Any, day: date, minute: int, *, source: str = "manual",
                 cfg: Any = None) -> Dict[str, Any]:
     """改当晚的入睡时间（LLM 的决定或 WebUI 的手动设置）。"""
     value = _clamp(int(minute), clock.BEDTIME_FLOOR, clock.BEDTIME_CEIL)
-    if clock.is_boarding(_difficulty(state)):
+    from .stages import stage_of_state
+    if stage_of_state(state) == "college":
+        value = min(value, 23 * 60 + 30)            # 宿舍 23:30 断电，边界不随模型决策后移
+    elif clock.is_boarding(_difficulty(state)):
         value = min(value, clock.MINUTES_PER_DAY)   # 宿舍有熄灯，熬不过零点
     rec = record(state, day, bedtime=value, source=source, decided=True)
     return rec

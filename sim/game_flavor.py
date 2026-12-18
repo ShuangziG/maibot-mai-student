@@ -52,12 +52,12 @@ DIARY_TAG_WORDS = {
 
 #: 游戏 TableSOSkill(type=7) 里的居家运动 -> 自由时间句子。
 SPORT_SCENES = {
-    "仰卧起坐": ("hobby", "跟着视频做了几组仰卧起坐，肚皮发酸——「腹肌撕裂者，每天做三遍！」", ("afternoon", "evening")),
-    "卷腹": ("hobby", "铺开垫子做了几组卷腹，心里默念「我要马甲线，我要小蛮腰」", ("afternoon", "evening")),
-    "体能训练": ("hobby", "跟着视频练了会儿体能，有氧无氧交替，出了一身汗", ("afternoon", "evening")),
-    "投篮": ("outdoors", "下楼在球场投了会儿篮，手腕慢慢找到了感觉", ("afternoon", "evening")),
-    "长跑": ("outdoors", "戴上耳机慢跑了很久，回来时天都暗了", ("afternoon", "evening")),
-    "三步上篮": ("outdoors", "在楼下空场练了几次三步上篮，步子总算顺了一点", ("afternoon", "evening")),
+    "仰卧起坐": ("hobby", "跟着视频做了几组仰卧起坐，做到一半腰使不上劲，改成手撑膝盖慢慢起来了", ("afternoon", "evening")),
+    "卷腹": ("hobby", "铺开垫子做了几组卷腹，下巴一收脖子就使劲，做完拿手按了按肚子", ("afternoon", "evening")),
+    "体能训练": ("hobby", "跟着视频练了会儿体能，开合跳跳到杯子里的水直晃，头发汗湿贴在额头上", ("afternoon", "evening")),
+    "投篮": ("outdoors", "下楼在球场投了会儿篮，投进第二个空心球才收手，捡球时手心全是灰", ("afternoon", "evening")),
+    "长跑": ("outdoors", "绕小区慢跑了两圈，回来时汗把耳机线都打湿了，天也暗了", ("afternoon", "evening")),
+    "三步上篮": ("outdoors", "在楼下空场练了几次三步上篮，不是走步就是砸筐，最后一球总算擦板进了", ("afternoon", "evening")),
 }
 
 

@@ -193,6 +193,13 @@ INTEREST_POOL: Dict[str, str] = {
     "写小代码": "craft",
     "做饭": "craft",
     "琢磨难题": "study",
+    "拼乐高": "craft",
+    "织围巾": "craft",
+    "烘焙": "craft",
+    "练字": "art",
+    "剪视频": "art",
+    "写诗": "art",
+    "打游戏": "media",
 }
 
 #: 「逃避压力」只能长出这一类：不需要装备、不用出门、随手就能开始。
@@ -229,10 +236,11 @@ TAG_DOMAIN: Dict[str, str] = {
     "编程": "craft",
 }
 
-#: 高一新生的初始兴趣池：国内高中现实里常见的，不写「高尔夫」「马术」这种。
+# 没有写成人设时的日常兴趣池。兴趣不是人设模板：不从「拼模型」开局，
+# 它只在人设确实喜欢/手头有这件作品时由 core.persona_start 带入，或日后自然长出来。
 _INITIAL_POOL: Tuple[str, ...] = (
     "看小说", "听歌", "打篮球", "画画", "刷短视频", "打羽毛球",
-    "拼模型", "写手账", "看番", "跑步",
+    "写手账", "看番", "跑步", "拼乐高", "写诗", "打游戏", "摄影", "烘焙",
 )
 
 
@@ -395,6 +403,16 @@ def ensure(state: WorldState, seed: Optional[int] = None) -> None:
     box.setdefault("last_day", "")
     box.setdefault("tick_count", 0)
 
+
+    try:
+        try:
+            from ..core.stages import stage_of_state
+        except ImportError:
+            from core.stages import stage_of_state
+        stage_word = {"junior": "初中", "college": "大学"}.get(stage_of_state(state), "高中")
+    except Exception:
+        stage_word = "高中"
+    stage_start = {"junior": "刚上初中", "college": "刚上大学", "senior": "刚上高一"}.get(stage_word, "刚开学")
     self_state = state.self_state
     interests = getattr(self_state, "interests", None)
     if not isinstance(interests, dict):
@@ -416,13 +434,13 @@ def ensure(state: WorldState, seed: Optional[int] = None) -> None:
                 meta[tag] = {
                     "born": key,
                     "src": SRC_SERENDIPITY,
-                    "note": "上了高中自己慢慢喜欢上的%s" % tag,
+                    "note": "上了%s自己慢慢喜欢上的%s" % (stage_word, tag),
                     "last": key,
                     "peak": interests[tag],
                 }
             if picked:
                 # 用 seed 而不是 sprout：初始兴趣不是「萌芽」，统计萌芽密度时不能算进来。
-                _push_shift(box, day, "seed", "刚上高一，喜欢%s" % "、".join(picked),
+                _push_shift(box, day, "seed", "%s，喜欢%s" % (stage_start, "、".join(picked)),
                             tag="、".join(picked), src=SRC_SERENDIPITY)
         box["seeded"] = True
 

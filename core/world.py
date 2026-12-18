@@ -55,6 +55,11 @@ try:
     from . import wake as wake_mod
 except ImportError:  # pragma: no cover
     from core import wake as wake_mod
+from .stages import stage_of_state
+try:
+    from ..sim import campus_runtime
+except ImportError:
+    from sim import campus_runtime
 from .engine import Engine, Hooks, TickResult
 from .models import LifeEvent, WorldState, now_iso
 
@@ -195,6 +200,121 @@ class WorldHooks(Hooks):
         subject = self._subject_of(state, slot, today)
         slot_id = str(getattr(slot, "id", ""))
 
+        # 初高中/大学：走各自的校园运行层。高中旧分支保持原样；初中的低压是
+        # 真的少管一点，大学更不套用高中有班主任盯着的那套制度。
+        stage = stage_of_state(state)
+        day_bounds = None
+        if self.world is not None and hasattr(self.world, "engine"):
+            try:
+                day_bounds = self.world.engine._bounds(today)
+            except Exception:  # noqa: BLE001
+                day_bounds = None
+        # 餐食位置由校园层统一裁决（需要先算好各分支的 in_school 与作息 bounds）。
+        if stage != "senior":
+            try:
+                plan = rhythm_mod.plan_of(state, today, getattr(self.world, "cfg", None))
+            except Exception:
+                plan = clock.PLAN_WEEKEND
+            home_day = clock.is_home_plan(plan)
+            kind = str(getattr(slot, "kind", ""))
+            if stage == "college":
+                # 住校日的食堂/教室/晚间宿舍都可由校园层安排；上课日不是早八就是
+                # 自己选课，没课的日子人在不在寝室、图书馆或校外由事件本身决定。
+                in_school = bool(not home_day and kind not in ("sleep",))
+            else:
+                in_school = bool(plan == clock.PLAN_TEACHING and (kind in ("class", "break", "meal", "study") or (kind == clock.KIND_REST and slot_id == "nap")))
+            # 大学和初中都必须先赋值，否则生理层整段会被异常捕获悄悄跳过。
+            if kind == clock.KIND_MEAL:
+                physiology_home = campus_runtime.meal_at_home(state, slot, stage=stage,
+                    difficulty=self._difficulty(state), bounds=day_bounds)
+            else:
+                physiology_home = not in_school
+            ok = slot_id not in SOCIAL_SLOT_BLOCK
+            for name, func in (
+                ("physiology", lambda: physiology.settle(state, slot, r, at_home=physiology_home)),
+                ("relations", lambda: relations.maybe_event(state, slot, subject, r, at_home=not in_school, stage=stage)
+                 if ok and kind in ("break", "meal", "free") else []),
+            ):
+                try:
+                    extra.extend(func() or [])
+                except Exception as exc:  # noqa: BLE001
+                    self.errors.append(f"on_slot/{name}: {type(exc).__name__}: {exc}")
+            try:
+                generated = list(campus_runtime.generate(state, slot, r, stage=stage,
+                                                       difficulty=self._difficulty(state), in_school=in_school) or [])
+                # 三餐及饭后用药已由生理层统一结算；校园层只补课程/课间/放学/宿舍等剧情。
+                campus_events = [ev for ev in generated if not (((ev.meta or {}).get("campus") or {}).get("category") == "meal")]
+                leisure = []
+                if campus_events and home_life_mod is not None:
+                    info = dict(((campus_events[0].meta or {}).get("campus") or {}))
+                    category = str(info.get("category") or "")
+                    raw_place = str(info.get("place") or "")
+                    take_intent = category == "interest" or (stage != "junior" or "家" in raw_place)
+                    if category in ("free", "interest", "after_school") and take_intent:
+                        # 固定句池负责有铃声/断电等边界的校园段落。初中在校的放学、
+                        # 社团仍留在校园，不能把在家看书、趴沙发的句子搬进教室；到家
+                        # 后的自由时间才交给 intent。大学整段自由支配时间都走 intent。
+                        if "宿舍" in raw_place:
+                            place, env, at_home = "宿舍", "dorm", False
+                        elif "家" in raw_place:
+                            place, env, at_home = "家", "home", True
+                        elif "校内" in raw_place and stage == "college":
+                            place, env, at_home = "大学校园及周边", "campus", False
+                        elif "校园" in raw_place:
+                            place, env, at_home = "校园及周边", "campus", False
+                        else:
+                            place, env, at_home = "校园及周边", "campus", False
+                        try:
+                            produced = list(home_life_mod.generate(
+                                state, slot, r,
+                                now_iso=str(state.meta.last_tick or now_iso()),
+                                place=place,
+                                minutes=int(getattr(slot, "minutes", 0) or 0),
+                                home=at_home, stage=stage,
+                                difficulty=self._difficulty(state), environment=env,
+                            ) or [])
+                            for ev in produced:
+                                if isinstance(ev.meta, dict):
+                                    ev.meta["campus"] = {
+                                        "stage": stage, "slot_id": slot_id,
+                                        "slot_name": str(getattr(slot, "name", "") or ""),
+                                        "category": category, "place": place,
+                                        "home": at_home,
+                                        "tone": "大学日常" if stage == "college" else "青春日常",
+                                    }
+                                    ev.meta["narrative"] = {
+                                        "scene": "free", "place": place,
+                                        "tone": ev.meta["campus"]["tone"],
+                                    }
+                            if produced:
+                                leisure = produced
+                        except Exception as exc:  # noqa: BLE001
+                            self.errors.append(f"on_slot/leisure: {type(exc).__name__}: {exc}")
+                if leisure:
+                    extra.extend(leisure)
+                    self.life_queue.extend(leisure)
+                else:
+                    for ev in campus_events:
+                        if not isinstance(ev.meta, dict):
+                            continue
+                        if not in_school:
+                            ev.meta.setdefault("home", True)
+                        info = ev.meta.get("campus") or {}
+                        if info.get("category") in ("free", "interest", "after_school"):
+                            # 校园层的固定剧情也是实际选出来的活动；给它保留
+                            # 明说出口的行动与来源，日程记录就不用猜。
+                            ev.meta.setdefault("action", ev.text)
+                            ev.meta.setdefault("intent", {
+                                "source": "campus_runtime",
+                                "tag": str(info.get("category") or "free"),
+                                "label": str(info.get("tone") or "校园日常"),
+                            })
+                    extra.extend(campus_events)
+                    self.life_queue.extend(campus_events)
+            except Exception as exc:  # noqa: BLE001
+                self.errors.append(f"on_slot/campus: {type(exc).__name__}: {exc}")
+            return extra
+
         # 今天用哪张表：上课日 / 在家的周末 / 周日返校。制度只管在校那一段。
         try:
             plan = rhythm_mod.plan_of(state, today, getattr(self.world, "cfg", None))
@@ -223,13 +343,15 @@ class WorldHooks(Hooks):
              and not after_school_home)
             or (plan == clock.PLAN_WEEKEND_RETURN and slot_id in ON_CAMPUS_SLOT_IDS)
         )
+        # 高中沿用原走读/住校判定：晚自习变散学回家后，晚饭当然可以在家或校外吃。
+        physiology_home = not in_school
 
         # 周末以前完全没有关系事件（social_ok = not home_day），等于整天只有她一个人。
         # 现在不按「是不是在家的一天」一刀切：在家的日子照样有人——家里人当面说，
         # 同学隔着手机说。具体措辞由 relations 按 at_home 分池，不会串到学校场景。
         social_ok = slot_id not in SOCIAL_SLOT_BLOCK
         for name, func in (
-            ("physiology", lambda: physiology.settle(state, slot, r, at_home=not in_school)),
+            ("physiology", lambda: physiology.settle(state, slot, r, at_home=physiology_home)),
             ("rules", lambda: rules.check_slot(state, slot, r) if in_school else []),
             ("relations", lambda: relations.maybe_event(
                 state, slot, subject, r, at_home=not in_school) if social_ok else []),
@@ -316,11 +438,15 @@ class WorldHooks(Hooks):
 
         return extra
 
+    def _difficulty(self, state: WorldState) -> str:
+        return clock.normalize_difficulty(getattr(getattr(state, "meta", None), "difficulty", "normal"))
+
     # --- 每天
     def on_day(self, state: WorldState, day, r) -> List[LifeEvent]:
         extra: List[LifeEvent] = []
         try:
-            extra.extend(rules.daily_roll(state, day, r) or [])
+            if stage_of_state(state) == "senior":
+                extra.extend(rules.daily_roll(state, day, r) or [])
         except Exception as exc:  # noqa: BLE001
             self.errors.append(f"on_day/roll: {type(exc).__name__}: {exc}")
         try:

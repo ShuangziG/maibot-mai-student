@@ -701,6 +701,11 @@ _PROTOS: Tuple[Dict[str, Any], ...] = (
             "{n}学数学老师念课件的口气念了一句，连前排都笑出了声，紧接着被点名",
             "老师问「听懂没有」，{n}大声说「听懂了但不会」，全班笑，{g}被罚站",
             "{n}在被点名回答时故意念错，全班哄笑，老师把书往讲台上一拍",
+            "{n}把课本卷成话筒，压低嗓子学班主任：「我再讲两分钟。」后排小声接：「上节课您也这么说。」",
+            "老师问还有没有问题，{n}举手问下课能不能提前三分钟，老师没笑，后排先憋不住了",
+            "{n}说黑板上的圆周率背得比{g}家WiFi密码还熟，老师让{g}起来把刚讲的题再说一遍，后排先笑出了声",
+            "投影切到下一页，{n}看着配图小声说：「这不就是班主任从后门看我们的视角。」前排笑得肩膀直抖",
+            "{n}举手说想上厕所，老师问刚才那题选什么，{g}答得比谁都快：「厕所。」有人笑得直拍桌",
         ),
         "valence": (-0.35, 0.30),
         "effect": {"mood": 0.05, "focus": -0.05, "stress": 0.01},
@@ -714,7 +719,13 @@ _PROTOS: Tuple[Dict[str, Any], ...] = (
         "texts": (
             "{n}在走廊上现学现卖，一群人围着笑，铃响才散",
             "{n}讲了个昨天晚上的事，饭桌上笑得有人被呛到",
-            "{n}把班主任的口头禅编成了一段，走廊里传了一遍",
+            "{n}把班主任的口头禅编成了一段，走廊里有人刚学半句，本尊正好从前门进来，全体一秒散开",
+            "{n}端着餐盘在食堂转了一圈回来说：「今天的番茄炒蛋认识我，没敢多放番茄。」同桌笑得饭粒喷回了餐盘。",
+            "课间{n}折了架纸飞机，瞄准垃圾桶，结果一头扎进班长刚收齐的作业本里，拔出来时机头还沾着红笔印，围着的人笑得直拍栏杆。",
+            "{n}在走廊学隔壁班主任背手走路，转过拐角看见本尊，立刻改口说是来找厕所的，旁边两个人笑得蹲在地上。",
+            "{n}夸口能单手拧开同桌的保温杯，憋得脸都红了，杯子递给旁边的人，人家一拧就开，一圈人笑得前仰后合。",
+            "{n}说昨晚梦见自己考了满分，大家伸长脖子等下文，{g}补了一句：「卷子发下来，是别人的。」一桌人哄笑，他把最后一块排骨夹走了。",
+            "{n}把辣条藏在袖口带进教室，撕包装的声音响得像拆房，全班停了两秒，老师问：「什么声音？」{g}答：「可能是装修。」后排憋笑憋得肩膀直抖。",
         ),
         "valence": (0.10, 0.45),
         "effect": {"mood": 0.05, "stress": -0.02},
@@ -941,13 +952,24 @@ def _recent_texts(state: WorldState, window: int = 10) -> set:
 
 
 def _render(r: random.Random, proto: Dict[str, Any], cm: Classmate,
-            subject: str, used: set) -> str:
+            subject: str, used: set, recent_order: Sequence[str] = ()) -> str:
     texts = [t for t in proto.get("texts", ()) if t]
     if not texts:
         return ""
-    fresh = [t for t in texts if _fill(t, cm, subject) not in used]
-    tpl = choice(r, fresh or texts)
-    return _fill(tpl, cm, subject)
+    rendered = [_fill(t, cm, subject) for t in texts]
+    fresh = [text for text in rendered if text not in used]
+    if fresh:
+        return choice(r, fresh)
+    # 同一个岗位的话都用过一轮了，就从最久没说的那句重新轮，不盯着一句复读。
+    history = list(recent_order)
+    def last_gap(text: str) -> int:
+        for back, old in enumerate(reversed(history), 1):
+            if old == text:
+                return back
+        return len(history) + 1
+    longest = max(last_gap(text) for text in rendered)
+    oldest = [text for text in rendered if last_gap(text) == longest]
+    return choice(r, oldest)
 
 
 def _fill(template: str, cm: Classmate, subject: str) -> str:
@@ -1021,6 +1043,13 @@ def maybe_event(state: WorldState, slot: Any, subject: Optional[str],
         return []
     subj = str(subject or "")
     used = _recent_texts(state)
+    evo = getattr(state, "evolution", None)
+    said: List[str] = []
+    if isinstance(evo, dict):
+        saved = evo.get("_klass_line_history")
+        if isinstance(saved, list):
+            said = [str(item) for item in saved if isinstance(item, str)][-48:]
+    used.update(said)
 
     pairs: List[Tuple[Dict[str, Any], float]] = []
     holders: Dict[str, Classmate] = {}
@@ -1040,9 +1069,11 @@ def maybe_event(state: WorldState, slot: Any, subject: Optional[str],
 
     proto = weighted(r, pairs)
     cm = holders[str(proto["key"])]
-    text = _render(r, proto, cm, subj, used)
+    text = _render(r, proto, cm, subj, used, said)
     if not text:
         return []
+    if isinstance(evo, dict):
+        evo["_klass_line_history"] = (said + [text])[-60:]
     valence = jitter(r, float(proto["valence"][0]), float(proto["valence"][1]))
     valence += (float(getattr(state.needs, "mood", 0.55)) - 0.5) * 0.15
     kind = "课堂" if scene in ("class", "study") else "人际"

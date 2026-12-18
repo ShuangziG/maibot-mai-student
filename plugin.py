@@ -24,8 +24,13 @@ from typing import Any, Dict, List, Optional
 from maibot_sdk import HookHandler, MaiBotPlugin
 from maibot_sdk.types import ErrorPolicy, HookMode, HookOrder
 
-from .config import MaiStudentConfig
+from .config import MaiStudentConfig, difficulty_token, term_token
 from .core import wake as wake_mod
+from .core import stages as stages_mod
+from .core.online_search import OnlineSearchClient, OnlineSearchConfig
+from .core.persona_bridge import PersonaProfile, read_persona
+from .core import persona_start
+from .core.writing_craft import WRITING_GUIDE
 from .core.models import LifeEvent, WorldState
 from .core.store import append_event_log, clear_state, load_state, save_state
 from .core.world import SimWorld
@@ -86,13 +91,18 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         # 注意：这里不能叫 _hint_streams，否则会遮蔽同名方法 _hint_streams()
         self._hint_streams_cache: Optional[List[str]] = None
         self._hint_streams_cache_at: float = 0.0
+        # 人设与联网资料是表达层参考，不是硬规则；只在首次开局用来播种。
+        self._persona: PersonaProfile = PersonaProfile()
+        self._online: Optional[OnlineSearchClient] = None
 
     # ------------------------------------------------------------ 生命周期
 
     async def on_load(self) -> None:
         """加载：定数据目录 → 读档 → 建世界 → 探身体 → 起节拍。"""
         self._resolve_data_dir()
+        await self._refresh_persona()
         self._ensure_world()
+        self._reset_online()
         await self._probe_body()
         self._start_tasks()
         log.info("麦麦生活-可能是学生 已加载，数据目录 %s", self._data_dir)
@@ -106,22 +116,68 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             with suppress(asyncio.CancelledError, Exception):
                 await task
         self._tasks = []
+        await self._close_online()
         self._save()
         log.info("麦麦生活-可能是学生 已卸载")
 
     async def on_config_update(self, scope: str, config_data: Dict[str, Any], version: str) -> None:
         """配置热更新：难度/种子变了就重建世界；其余只影响下一次推进。"""
         old = getattr(self.world.state.meta, "difficulty", None) if self.world else None
-        new = getattr(self.config.world, "difficulty", None)
+        new = difficulty_token(getattr(self.config.world, "difficulty", None))
         if old and new and old != new:
             log.warning("难度从 %s 改为 %s：保留进度，但校历与作息按新难度重算", old, new)
             if self.world is not None:
                 self.world.state.meta.difficulty = str(new)
                 self._save()
+        await self._close_online()
+        self._reset_online()
         log.info("配置已更新（scope=%s version=%s）", scope, version)
 
-    # ------------------------------------------------------------ 装配
+    async def _refresh_persona(self) -> None:
+        """读取当前宿主人设；授权不足或临时失败时用保守默认开局。"""
+        try:
+            profile = await read_persona(self, refresh=True)
+            self._persona = profile if isinstance(profile, PersonaProfile) else PersonaProfile()
+            log.info("人设来源：%s（可读：%s）", self._persona.source, self._persona.available)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("读取人设失败，沿用现有开局设定：%s", exc)
+            self._persona = PersonaProfile()
 
+    def _online_settings(self) -> OnlineSearchConfig:
+        raw = getattr(getattr(self, "config", None), "online", None)
+        if isinstance(raw, OnlineSearchConfig):
+            return raw
+        if raw is None:
+            return OnlineSearchConfig(enabled=False)
+        if hasattr(raw, "model_dump"):
+            data = raw.model_dump()
+        elif hasattr(raw, "dict"):
+            data = raw.dict()
+        elif isinstance(raw, dict):
+            data = raw
+        else:
+            data = {key: getattr(raw, key) for key in (
+                "enabled", "use_host_tools", "use_installed_plugins", "external_enabled",
+                "api_base", "api_key", "api_key_env", "model", "timeout_seconds",
+                "cache_ttl_minutes", "max_results") if hasattr(raw, key)}
+        if not isinstance(data, dict):
+            data = {}
+        ttl = data.pop("cache_ttl_minutes", 30)
+        data["cache_ttl_seconds"] = float(ttl or 0) * 60.0
+        return OnlineSearchConfig.from_mapping(data)
+
+    def _reset_online(self) -> None:
+        cfg = self._online_settings()
+        self._online = OnlineSearchClient(cfg, plugin=self) if cfg.enabled else None
+
+    async def _close_online(self) -> None:
+        client = getattr(self, "_online", None)
+        self._online = None
+        if client is not None:
+            with suppress(Exception):
+                await client.aclose()
+
+    # ------------------------------------------------------------ 装配
     def _resolve_data_dir(self) -> None:
         """数据目录：优先用宿主给的 paths.data_dir，退不到就放插件目录下。"""
         base = ""
@@ -165,9 +221,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": "备份旧存档失败：%s" % exc}
 
-        state = self._new_state()
-        if int(seed or 0) > 0:
-            state.meta.seed = int(seed)
+        state = self._new_state(seed_override=int(seed or 0))
         self.world = SimWorld(state, bridge=self.bridge, cfg=self.config)
         self.world.on_link_change = self._write_link_status
         self.world.ensure_roster()
@@ -184,20 +238,24 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                 "npcs": len(getattr(state, "npcs", []) or []),
                 "classmates": len(getattr(state, "klass", []) or [])}
 
-    def _new_state(self) -> WorldState:
+    def _new_state(self, seed_override: int = 0) -> WorldState:
+        """只用于首次开局：学段/专业/兴趣在这里按人设播一次，旧存档走 load_state。"""
         cfg = self.config.world
         now = datetime.now().replace(microsecond=0)
-        seed = int(getattr(cfg, "seed", 0) or 0)
+        seed = int(seed_override or 0)
+        if seed <= 0:
+            seed = int(getattr(cfg, "seed", 0) or 0)
         if seed <= 0:
             seed = int(now.timestamp()) % 2_000_000_000
         st = WorldState()
         st.meta.seed = seed
-        st.meta.difficulty = str(getattr(cfg, "difficulty", "normal") or "normal")
+        st.meta.difficulty = difficulty_token(getattr(cfg, "difficulty", "普通") or "普通")
         st.meta.created_at = now.isoformat()
         st.meta.last_tick = now.isoformat()
-        st.self_state.nickname = str(getattr(cfg, "student_name", "麦麦") or "麦麦")
-        st.career.grade = int(getattr(cfg, "grade", 1) or 1)
-        st.career.term = int(getattr(cfg, "term", 1) or 1)
+        st.career.term = term_token(getattr(cfg, "term", "上学期"))
+        profile = getattr(self, "_persona", None) or PersonaProfile()
+        info = persona_start.apply_new_student(st, cfg, profile, seed=seed, now_iso=now.isoformat())
+        self._last_start_info = info
         start = str(getattr(cfg, "semester_start", "") or "").strip()
         if start:
             st.career.semester_start = start
@@ -621,6 +679,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             planner_text, _ = trend.trend_texts(view, needs, events)
             if not planner_text:
                 return None
+            planner_text = "\n".join(x for x in (self._student_role_note(), WRITING_GUIDE, planner_text) if x)
             items, ok = trend.append_to_system(kwargs.get("items"), planner_text)
             if not ok:
                 return None
@@ -687,6 +746,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             _, replyer_text = trend.trend_texts(view, needs, events)
             if not replyer_text:
                 return self._hook_continue(payload)
+            replyer_text = "\n".join(x for x in (self._student_role_note(), WRITING_GUIDE, replyer_text) if x)
             if payload is None:
                 payload = dict(kwargs)  # 整体回传
             appended = trend.append_extra_prompt(payload, replyer_text)
@@ -891,6 +951,74 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             auto_stream=bool(getattr(cfg, "auto_stream", True)),
         )
 
+    # ------------------------------------------------------------ 人设与联网背景
+
+    def _student_stage(self) -> str:
+        world = getattr(self, "world", None)
+        state = getattr(world, "state", None)
+        return stages_mod.stage_of_state(state) if state is not None else stages_mod.STAGE_SENIOR
+
+    def _student_role_note(self) -> str:
+        world = getattr(self, "world", None)
+        state = getattr(world, "state", None)
+        if state is None:
+            return ""
+        stage = stages_mod.stage_of_state(state)
+        grade = stages_mod.grade_label(stage, getattr(state.career, "grade", 1))
+        major = str(getattr(state.career, "major", "") or "").strip()
+        if stage == stages_mod.STAGE_COLLEGE and major:
+            return "【当前学生角色】%s，%s专业。这是她已经开始的大学日常，课程与专业只是生活背景；课余怎么安排由她自己和身边的人决定。" % (grade, major)
+        if stage == stages_mod.STAGE_JUNIOR:
+            return "【当前学生角色】%s，在读初中。校园、走读和家庭安排以当前日程为准，说话有初中生的年纪感，别端成年人说教腔。" % grade
+        return "【当前学生角色】%s，在读高中。作息、分班与压力按当前模式走；低压时不用把每次考试写成人生大事。" % grade
+
+    @staticmethod
+    def _online_request(prompt: str, stage: str, major: str = "") -> tuple[str, Dict[str, str]]:
+        text = str(prompt or "")
+        food = ("食堂", "窗口", "饭菜", "餐盘", "重油", "重盐", "酸菜鱼", "水煮肉片", "小吃", "外卖", "食堂阿姨")
+        study = ("专业课", "必修课", "选修课", "实验课", "专业作业", "课程设计", "这个专业", "本专业")
+        hobby = ("模型", "兴趣", "爱好", "社团", "吉他", "画画", "摄影", "追番", "打篮球", "乐高")
+        if stage == stages_mod.STAGE_COLLEGE:
+            if any(word in text for word in food):
+                dish = next((word for word in ("水煮肉片", "酸菜鱼", "麻辣香锅", "螺蛳粉", "烤肉饭") if word in text), "")
+                context = {"stage": stage, "cafeteria": "大学食堂"}
+                if dish:
+                    context["dish"] = dish
+                return "cafeteria", context
+            if any(word in text for word in study):
+                return "major_study", {"stage": stage, "major": major}
+            return "student_daily", {"stage": stage, "topic": "宿舍 上课 社团 课余 校园生活"}
+        if any(word in text for word in food):
+            return "student_daily", {"stage": stage, "topic": "学校食堂 饭菜 价格 走读 校外小吃", "focus": "学生真实评价 日常经验"}
+        if any(word in text for word in hobby):
+            return "student_daily", {"stage": stage, "topic": "课余爱好 社团 同学 聊天", "focus": "真实感受 有趣日常"}
+        return "student_daily", {"stage": stage}
+
+    async def _background_supplement(self, prompt: str) -> str:
+        world = getattr(self, "world", None)
+        state = getattr(world, "state", None)
+        stage = self._student_stage()
+        # 文笔规则与是否读到人设、是否联网无关：静态兜底和纯本地模型也能拿到。
+        parts: List[str] = [WRITING_GUIDE]
+        profile = getattr(self, "_persona", None) or PersonaProfile()
+        if profile.available:
+            try:
+                note = profile.prompt_supplement(900, student_stage=stage)
+                if note:
+                    parts.append(note + "\n上面的口吻只用于写出她这个人的味道，不要把提示词原句抄进正文。")
+            except Exception as exc:  # noqa: BLE001
+                log.debug("人设提示生成失败：%s", exc)
+        client = getattr(self, "_online", None)
+        if client is not None and state is not None:
+            major = str(getattr(state.career, "major", "") or "")
+            category, context = self._online_request(prompt, stage, major)
+            try:
+                fetched = await client.prompt_supplement(category, context, max_chars=650, student_stage=stage)
+                if fetched:
+                    parts.append(fetched + "\n检索只补充环境和常识，不是她亲历过的事；与当前日程或既有事实冲突时，以当前日程为准。")
+            except Exception as exc:  # noqa: BLE001
+                log.debug("联网背景补充失败，继续本地叙事：%s", exc)
+        return "\n\n".join(parts)
     # ------------------------------------------------------------ LLM 润色
 
     async def _llm_generate(self, prompt: str, task_name: str = "") -> str:
@@ -913,6 +1041,10 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                 task_name = cfg.task_for("polish")
             except Exception:  # noqa: BLE001
                 task_name = str(getattr(cfg, "model_task", "utils") or "utils")
+
+        background = await self._background_supplement(prompt)
+        if background:
+            prompt = prompt + "\n\n【生成参考｜不是事实清单】\n" + background
 
         async def call() -> Any:
             return await self.ctx.llm.generate(prompt, task_name=task_name)

@@ -75,14 +75,15 @@ def test_minutes_of_never_raises(bad):
 
 # ---------------------------------------------------------------- 窗口
 
-def test_school_window_starts_at_morning_reading_and_keeps_duty_slot():
-    """教学日：从早读 07:40 起，到正课/自习之后的「值日扫除」为止，夜里时段不进列表。"""
+def test_full_day_starts_at_midnight_and_keeps_duty_and_evening_slots():
+    """教学日：完整保留 00:00 起的全天时段，值日之后还有回家、在家和睡前自由。"""
     rows = webui_mod._schedule_rows(snap_at(hours=9))
     assert rows, "教学日必须有日程行"
-    assert rows[0]["name"] == "早读" and rows[0]["start"] == "07:40"
-    assert rows[-1]["start"] == "21:40" and rows[-1]["name"] == "值日扫除"
-    assert "睡眠" not in {r["name"] for r in rows}
-    assert all(r["start"] >= "07:40" for r in rows)
+    assert rows[0]["start"] == "00:00" and rows[-1]["end"] == "23:58"
+    duty = next(r for r in rows if r["name"] == "值日扫除")
+    assert duty["start"] == "21:40" and duty["end"] == "21:55"
+    assert any(r["start"] >= "22:00" for r in rows), "放学后的晚间不能截掉"
+    assert all(r["kind"] != "sleep" for r in rows), "只省略整夜睡眠，不省略晚间生活"
 
 
 def test_window_falls_back_to_whole_day_without_class_or_study():
@@ -166,7 +167,7 @@ def test_ui_extra_ships_schedule_with_span():
     extra = webui_mod._ui_extra(_World(state), snap)
     assert isinstance(extra["schedule"], list) and extra["schedule"]
     span = extra["schedule_span"]
-    assert span["start"] == "07:40" and span["end"] == "21:55"
+    assert span["start"] == "00:00" and span["end"] == "23:58"
     assert span["count"] == len(extra["schedule"])
     assert span["done"] >= 1 and span["current"]
     # 数据契约没被改：today 仍然是那三个键

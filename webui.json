@@ -1,12 +1,12 @@
 {
   "schema_version": 2,
   "required_capabilities": ["custom_pages"],
-  "workspace_title": "她的高中",
+  "workspace_title": "她的校园生活",
   "pages": [
     {
       "id": "overview",
-      "title": "她的高中",
-      "description": "看看她今天过得怎么样：课表、考试名次、身边的人，还有她记下的回忆",
+      "title": "她的校园生活",
+      "description": "看看她今天过得怎么样：从早到晚的安排、放学去哪儿、吃了什么，还有陪在身边的人",
       "icon": "chart",
       "mode": "custom",
       "entry": "webui/overview.html",

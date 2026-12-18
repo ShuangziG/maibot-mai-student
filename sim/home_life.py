@@ -24,11 +24,19 @@ from typing import Any, List, Optional, Tuple
 try:
     from ..core import intent as intent_mod
     from ..core.models import LifeEvent, WorldState
-    from . import game_flavor
+    from . import game_flavor, evolution as evolution_mod
 except ImportError:  # pragma: no cover - 单测以插件目录为根
     from core import intent as intent_mod
     from core.models import LifeEvent, WorldState
-    from sim import game_flavor
+    from sim import game_flavor, evolution as evolution_mod
+
+try:
+    from . import student_flavor
+except ImportError:  # 插件目录作为 sys.path 根的单测
+    try:
+        from sim import student_flavor
+    except ImportError:  # 句库缺席时仍能退回原池，不挡住基本生活
+        student_flavor = None
 
 
 #: 一个候选：(标签, 文本, 触发条件, 适用时段)。时段为空表示任何时段都行。
@@ -138,10 +146,17 @@ def _recent_texts(state: WorldState, limit: int = 14) -> set:
 
 
 def _pick_sentence(state: WorldState, decision: Any, period: str,
-                   r: random.Random) -> str:
+                   r: random.Random, *, stage: str = "senior", place: str = "家") -> str:
     """按决定的活动种类取一句具体的话。同一件事不连着说两遍。"""
     used = _recent_texts(state)
     wanted = set(getattr(decision, "pool_tags", ()) or ())
+    if student_flavor is not None:
+        try:
+            fresh = student_flavor.pick_idle_line(stage, tuple(wanted), period, place, r, used)
+            if fresh:
+                return fresh
+        except Exception:
+            pass
     pool = [
         item for item in _POOL
         if item[0] in wanted
@@ -157,12 +172,16 @@ def _pick_sentence(state: WorldState, decision: Any, period: str,
         pool = [item for item in _POOL if "any" in item[3]]
     if not pool:
         return "发了会儿呆"
+    if period == "morning":
+        pool = [item for item in pool if "清晨" not in item[1]]
     return str(r.choice(pool)[1])
 
 
 def generate(state: WorldState, slot: Any, r: random.Random,
              *, now_iso: str = "", place: str = "家",
-             minutes: Optional[int] = None, home: bool = True) -> List[LifeEvent]:
+             minutes: Optional[int] = None, home: bool = True,
+             stage: str = "senior", difficulty: str = "normal",
+             environment: str = "home") -> List[LifeEvent]:
     """一个自由时段：定「下一件」并写成一句话。**至少一条**——「只会空闲」不是生活。
 
     决定由 core/intent 给（硬闸门 → 接续 → 候选打分 → 加权抽 → 硬校验），
@@ -170,6 +189,14 @@ def generate(state: WorldState, slot: Any, r: random.Random,
     """
     span = int(minutes if minutes is not None else getattr(slot, "minutes", 60) or 60)
     period = _period_of(slot)
+    # 10:40 开始、跨到十二点的长自由段，收尾时已是饭点；别把“清早/早上”
+    # 的闲话安在中午。决定仍用起始 period，只有闲句的环境时态跟着结束时刻走。
+    flavor_period = period
+    try:
+        if period == "morning" and int(getattr(slot, "start_min", 0) or 0) < 11 * 60 and int(getattr(slot, "end_min", 0) or 0) >= 12 * 60:
+            flavor_period = "noon"
+    except (TypeError, ValueError):
+        pass
     day = str(now_iso or "")[:10]
     ctx = intent_mod.Ctx(
         slot_id=str(getattr(slot, "id", "home")),
@@ -179,6 +206,9 @@ def generate(state: WorldState, slot: Any, r: random.Random,
         home=bool(home),
         day=day,
         now_iso=now_iso,
+        stage=stage,
+        difficulty=difficulty,
+        environment=environment,
     )
     try:
         intent_mod.ensure_wishes(state, day, r)
@@ -195,7 +225,7 @@ def generate(state: WorldState, slot: Any, r: random.Random,
 
     text = intent_mod.compose(decision, r) if decision.title else ""
     if not text:
-        text = _pick_sentence(state, decision, period, r)
+        text = _pick_sentence(state, decision, flavor_period, r, stage=stage, place=place)
     problem = intent_mod.validate_activity(decision.tag, text, ctx)
     if problem:
         # 硬校验不通过：换成一句一定安全的话（发呆了事），活动标签也退回歇着
@@ -206,10 +236,20 @@ def generate(state: WorldState, slot: Any, r: random.Random,
         decision.title = ""
         text = "坐着发了会儿呆，什么也没想"
 
+    decision.action = text
     try:
         intent_mod.settle(state, decision, ctx, r)
     except Exception:  # noqa: BLE001 - 账写不进去也要把这一天过下去
         pass
+
+    # 真的动手做过，兴趣才会保温/升温；停在念头里不算体验。
+    if decision.tag == "hobby" and not decision.gate:
+        try:
+            touch_tag = decision.interest or str((decision.to_meta().get("title") or ""))
+            if touch_tag:
+                evolution_mod.on_experience(state, None, max(0.08, float(decision.valence)), tag=touch_tag)
+        except Exception:  # noqa: BLE001 - 温度回写失败不影响已记录的进度
+            pass
 
     notebook = None
     try:
@@ -219,7 +259,7 @@ def generate(state: WorldState, slot: Any, r: random.Random,
         notebook = None
 
     meta = {
-        "scene": "home", "place": place, "free_time": True, "home": bool(home),
+        "scene": environment, "place": place, "free_time": True, "home": bool(home),
         "period": period, "trend": decision.tag,
         # 叙事层据此决定「这条要不要展开写成她自己的话」
         "narrate": True, "action": text,
@@ -235,7 +275,7 @@ def generate(state: WorldState, slot: Any, r: random.Random,
         actors=[],
         valence=float(decision.valence),
         text=text,
-        tags=["生活", "自由时间", decision.tag],
+        tags=["生活", "自由时间", decision.tag] + (["校园", "初中" if stage == "junior" else "大学"] if stage != "senior" else []),
         meta=meta,
         weight=round(float(decision.weight), 2),
     )]

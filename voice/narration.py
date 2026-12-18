@@ -26,10 +26,10 @@ from typing import Any, Callable, List, Mapping, Optional, Sequence
 
 try:  # 插件里按宿主的方式导入
     from core.models import SUBJECTS_ALL, LifeEvent
-    from voice.templates import History, render
+    from voice.templates import History, render, resolve_stage
 except ImportError:  # 作为包被间接导入时退回相对导入
     from ..core.models import SUBJECTS_ALL, LifeEvent  # type: ignore[no-redef]
-    from .templates import History, render  # type: ignore[no-redef]
+    from .templates import History, render, resolve_stage  # type: ignore[no-redef]
 
 __all__ = [
     "polish", "build_prompt", "CallBudget", "DEFAULT_BUDGET", "reset_budget",
@@ -212,12 +212,19 @@ def _accept(text: str, ev: Any, template: str, names: set,
 
 # ================================================================ 三、prompt
 _STYLE_LINES = (
-    "第一人称，中国高中生说话的口吻。",
-    "口语、短句，一句或两句，别写成书面语，别用「我感到」「不禁」这类词。",
-    "具体到动作、物件、数字、地点；不要空泛抒情，不要总结人生道理。",
-    "不用网络烂梗（破防、绝绝子、yyds 之类），不用 emoji，不用感叹号连发。",
-    "不要每句都感叹，语气平实一点。",
+    "第一人称，像本人随口记下这件小事，不是替她写作文。",
+    "口语、短句，一句或两句；允许省主语，先写手上正在做的或眼前看见的，别写成书面语。",
+    "具体到动作、物件、数字、地点，只挑一两个细节；不要空泛抒情，不要升华或用一句话总结人生。",
+    "不用网络烂梗（破防、绝绝子、yyds 之类），不用 emoji，不用感叹号。",
+    "不排比、不对偶，不用「不是……而是……」来凑节奏，不连续用破折号；别每句都解释感受或意义，不喊正能量口号。",
 )
+
+# 只改口吻，不改事实和长度；初中别装成熟，大学别写成招生宣传。
+_STAGE_STYLE = {
+    "junior": "中国初中生，讲话直白，带点孩子气的认真或嘟囔，不用写成小作文。",
+    "senior": "中国高中生，像课间跟熟人随口讲一句，语气收着点，不端着。",
+    "college": "中国大学生，有一说一，可以自嘲、嫌麻烦或说句风凉话，不装学霸，不硬煽情。",
+}
 
 
 def build_prompt(ev: Any, template_text: str, state: Any = None, *,
@@ -292,6 +299,7 @@ def build_prompt(ev: Any, template_text: str, state: Any = None, *,
         "",
         "# 风格",
     ]
+    lines.append("- " + _STAGE_STYLE[resolve_stage(state, ev)])
     lines += ["- " + s for s in _STYLE_LINES]
     lines += [
         "- 字数控制在 " + str(lo) + " 到 " + str(hi) + " 字之间。",

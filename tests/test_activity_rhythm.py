@@ -681,7 +681,16 @@ def test_observer_persists_immediately_then_throttles_saves(monkeypatch, tmp_pat
 
 
 def test_config_exposes_enabled_switch_with_bounded_limit():
-    from config import CONFIG_VERSION, VoiceSection
-    assert CONFIG_VERSION == "0.7.0"
+    from config import (CONFIG_VERSION, WorldSection, VoiceSection, LLMSection,
+                        difficulty_token, term_token)
+    assert CONFIG_VERSION == "1.1.0"
+    # 选择字段值即下拉框显示文字：默认值必须是中文，旧英文值不能回来
+    assert WorldSection.difficulty == "普通"
+    assert WorldSection.stage == "自动"
+    assert WorldSection.term == "上学期"
+    assert LLMSection.narrative_task == "规划器（planner）"
+    assert LLMSection.polish_task == "工具（utils）"
+    assert difficulty_token("困难") == "hard" and difficulty_token("easy") == "easy"
+    assert term_token("下学期") == 2
     assert getattr(VoiceSection, "adaptive_rhythm") is True
     assert getattr(VoiceSection, "daily_limit") == 6
