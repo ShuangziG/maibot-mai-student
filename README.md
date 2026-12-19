@@ -3,7 +3,7 @@
 # 麦麦生活-可能是学生｜学生生活模拟插件
 
 
-[![插件版本](https://img.shields.io/badge/版本-1.0.0-b4d8c6)](_manifest.json)
+[![插件版本](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FShuangziG%2Fmaibot-mai-student%2Fmain%2F_manifest.json&query=%24.version&label=%E7%89%88%E6%9C%AC&color=b4d8c6)](_manifest.json)
 [![Release](https://img.shields.io/github/v/release/ShuangziG/maibot-mai-student?label=Release&color=7ba989)](https://github.com/ShuangziG/maibot-mai-student/releases)
 [![MaiBot](https://img.shields.io/badge/MaiBot-1.3.15–1.4.x-7ba989)](https://docs.maibot.chat/)
 [![SDK](https://img.shields.io/badge/SDK-2.16.x-79a7b8)](https://github.com/Mai-with-u/maibot-plugin-sdk)
