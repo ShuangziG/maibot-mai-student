@@ -35,7 +35,7 @@ from .models import (
 )
 from .rng import jitter, rng_for
 
-#: 离线追平阈值（小时）：超过就只做夜间休眠
+#: 离线追平阈值（小时）：超过就抽算主睡眠、三餐和代表性活动，不逐格重放
 CATCHUP_MAX_HOURS = 12.0
 
 #: 离线压缩阈值（天）：超过就压成一条回忆
@@ -524,8 +524,8 @@ class Engine:
         for day in self._all_days(first, last + timedelta(days=1)):
             self._remember(day)
 
-    def _slotwise(self, last: datetime, now: datetime) -> None:
-        """逐格结算：只结算「结束时刻落在 (last, now]」的时段，然后补日结。"""
+    def _slotwise(self, last: datetime, now: datetime, hold: Optional[Any] = None) -> None:
+        """逐格结算已结束的时段；饭点可按 hold 暂停在开饭那一刻，等一句推荐。"""
         self._freeze_rhythm(last.date(), now.date())
         pairs = clock.elapsed_slots_between(
             self.difficulty, last, now, CATCHUP_MAX_HOURS, self._plan_kind, self._bounds, self._slots
@@ -534,6 +534,27 @@ class Engine:
             self._settle_slot(day, slot)
         for day in self._all_days(last.date(), now.date()):
             self._day_settle(day)
+        # 只拦「眼下这顿、还没结束」的饭，不追着已经吃完的旧饭问推荐。
+        if hold is not None:
+            today = now.date()
+            try:
+                slots = self._slots(today, self._plan_kind(today), self._bounds(today))
+            except Exception:  # noqa: BLE001 - 拿不到作息就照常结算
+                slots = []
+            minute = now.hour * 60 + now.minute
+            current = next((s for s in slots if int(getattr(s, "start_min", -1)) <= minute < int(getattr(s, "end_min", -1))), None)
+            if current is not None and getattr(current, "kind", "") == clock.KIND_MEAL:
+                try:
+                    wanted = hold(today, current)
+                except Exception:  # noqa: BLE001 - 提问不能拖垮记账
+                    wanted = None
+                if wanted:
+                    start = clock.slot_start(today, current)
+                    prior = self._last_tick()
+                    if prior is None or prior <= start:
+                        self.state.meta.last_tick = _iso(start)
+                        self._deferred_meal = {"day": today.isoformat(), "slot_id": str(getattr(current, "id", "")), "info": dict(wanted) if isinstance(wanted, dict) else {}}
+                        self._result.notes.append("%-8s还没吃，先停在开饭这会儿" % str(getattr(current, "name", "这一餐")))
 
     def _night(self, last: datetime, now: datetime) -> None:
         """> 12h：夜间休眠分支。
@@ -548,36 +569,58 @@ class Engine:
         而自由时间正是「她自己在过」的部分）。今天的时段只结算已经过去的，
         日结留给明天，避免同一天结两次。
         """
+        def evenly(items, count):
+            """按整天跨度均匀取样，保留一天的起承转合；不是只取前几节。"""
+            if len(items) <= count:
+                return list(items)
+            return [items[(i * len(items)) // count] for i in range(count)]
+
         days = self._all_days(last.date(), now.date() + timedelta(days=1))
         for day in days:
-            self._sleep_night(day, rng_for(self.seed, day, "night", "sleep"))
             try:
-                slots = self._slots(day, self._plan_kind(day), self._bounds(day))
+                plan_kind = self._plan_kind(day)
+                slots = self._slots(day, plan_kind, self._bounds(day))
             except Exception:  # noqa: BLE001 - 追平分支不能因为日程取不到就整段废掉
-                slots = []
+                plan_kind, slots = "", []
             # 只补「还没结算过」的时段：今天不算没结束的；last 当天不算
-            # last 之前已经由正常 tick 结算过的（否则同一天的课会被补第二遍）
-            keep = []
+            # last 之前已经由正常 tick 结算过的（否则同一天的课会被补第二遍）。
+            elapsed = []
             for s in slots:
                 end = clock.slot_end(day, s)
                 if day == now.date() and end > now:
                     continue
                 if day == last.date() and end <= last:
                     continue
-                keep.append(s)
-            slots = keep
-            picked = [s for s in slots if getattr(s, "kind", "") in ("class", "meal", "break", "study")]
-            if clock.is_home_plan(self._plan_kind(day)):
-                # 在家的日子：自由时间才是主体，光结算三顿饭等于又回到「只会空闲」
-                free = [s for s in slots if getattr(s, "kind", "") == "free"]
-                step = max(1, len(free) // 4) if free else 1
-                picked = free[::step][:4] + picked[:2]
-            elif not picked:
-                # 追平窗口里没有课（极端情况）：从自由时间均匀取几段，别留空白
-                free = [s for s in slots if getattr(s, "kind", "") == "free"]
-                step = max(1, len(free) // 5) if free else 1
-                picked = free[::step][:5]
-            for slot in picked[:6]:
+                elapsed.append(s)
+            if not elapsed:
+                self._remember(day)
+                continue
+            # 能量连续性：早餐、午餐、晚餐是生理锚点，每顿都结算，不能再被
+            # 「只挑前六个时段」截掉；错过哪顿就由真实的肠胃消耗承担后果。
+            meals = [s for s in elapsed if getattr(s, "kind", "") == clock.KIND_MEAL]
+            # 一夜只还一次睡债：只认当天的主睡眠，不认午夜前那截浅睡眠尾巴。
+            sleeps = [s for s in elapsed if getattr(s, "kind", "") == clock.KIND_SLEEP
+                      and int(getattr(s, "start_min", 0) or 0) < 12 * 60
+                      and int(getattr(s, "minutes", 0) or 0) >= 90]
+            anchor_ids = {id(s) for s in meals + sleeps}
+            if clock.is_home_plan(plan_kind):
+                # 在家的日子：自由时间才是主体，光结算三顿饭等于又回到「只会空闲」。
+                activity = [s for s in elapsed if getattr(s, "kind", "") == clock.KIND_FREE
+                            and id(s) not in anchor_ids]
+                others = evenly(activity, 4)
+            else:
+                activity = [s for s in elapsed if getattr(s, "kind", "") in ("class", "break", "study", "free", "rest")
+                            and id(s) not in anchor_ids
+                            and not str(getattr(s, "id", "")).startswith(("wake", "before_sleep", "wash"))]
+                others = evenly(activity, 4)
+            # 仍保留代表性抽样（上限不是固定 6，三顿和必要的主睡眠优先于活动）。
+            picked = sorted(meals + sleeps + others, key=lambda s: int(getattr(s, "index", 0) or 0))
+            seen_ids = set()
+            for slot in picked:
+                sid = str(getattr(slot, "id", "") or "")
+                if sid in seen_ids:
+                    continue
+                seen_ids.add(sid)
                 try:
                     self._settle_slot(day, slot)
                 except Exception as exc:  # noqa: BLE001 - 一格坏了不能拖垮整天
@@ -591,7 +634,7 @@ class Engine:
         hours = (now - last).total_seconds() / 3600.0
         self._result.skipped_slots = int(max(0.0, hours) * 3)
         self._result.notes.append(
-            "离线 %.1f 小时，按夜间休眠处理：只结算睡眠与日级" % hours
+            "离线 %.1f 小时：补算了到点的主睡眠、三餐和几段代表性活动" % hours
         )
 
     def _compress(self, last: datetime, now: datetime) -> None:
@@ -625,7 +668,7 @@ class Engine:
 
     # ------------------------------------------------------------ 对外接口
 
-    def catch_up(self, now: Optional[datetime] = None, origin: str = "catch_up") -> TickResult:
+    def catch_up(self, now: Optional[datetime] = None, origin: str = "catch_up", hold: Optional[Any] = None) -> TickResult:
         """从 state.meta.last_tick 幂等推进到 now（合同签名）。
 
         幂等：连续调两次，第二次 slots_done == 0 且不产事件。
@@ -633,6 +676,7 @@ class Engine:
         now = _naive(now)
         self._result = TickResult()
         self._now_cache = now
+        self._deferred_meal: Optional[Dict[str, Any]] = None
         last = self._last_tick()
 
         if last is None:
@@ -652,8 +696,17 @@ class Engine:
         elif gap > timedelta(hours=CATCHUP_MAX_HOURS):
             self._night(last, now)
         else:
-            self._slotwise(last, now)
+            self._slotwise(last, now, hold=hold)
 
+        if self._deferred_meal is not None:
+            # 停在开饭时刻：这一段还没结算，等对方回个推荐或到点自己决定。
+            self.state.meta.origin = origin
+            if self._result.events:
+                try:
+                    self.hooks.on_writeback(self.state, self._result.events)
+                except Exception as exc:  # noqa: BLE001
+                    self._result.notes.append("钩子 on_writeback 出错：%s" % exc)
+            return self._result
         self.state.meta.last_tick = _iso(now)
         self.state.meta.origin = origin
         if self._result.events:

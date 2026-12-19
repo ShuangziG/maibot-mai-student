@@ -251,11 +251,16 @@ def test_senior_real_zero_hour_record_does_not_leak_into_current_late_free(world
 
     lunch = row_by_id(rows, "lunch")
     assert_real_record(world, lunch, source="canteen")
-    assert lunch["meal"]["venue"].find("食堂") >= 0 and lunch["evidence_label"] == "食堂记录"
+    # 走读生手头宽裕可以出校门换口味，也可能在食堂；地点必须按实际入账，不能画死。
+    lunch_venue = str(lunch["meal"]["venue"])
+    assert lunch_venue in {"食堂", "校外小店"}
+    assert lunch["evidence_label"] == ("食堂记录" if lunch_venue == "食堂" else "校外用餐记录")
     dinner = row_by_id(rows, "dinner")
     assert_real_record(world, dinner, source="canteen")
     assert len(str(dinner["meal"]["dish"]).strip()) >= 2 and dinner["meal"]["dish"] in dinner["activity"]
-    assert "家" in dinner["meal"]["venue"] and dinner["evidence_label"] == "家里用餐记录"
+    dinner_venue = str(dinner["meal"]["venue"])
+    assert dinner_venue in {"家", "食堂", "校外小店"}
+    assert dinner["evidence_label"] == ("家里用餐记录" if "家" in dinner_venue else ("食堂记录" if dinner_venue == "食堂" else "校外用餐记录"))
     assert dinner["activity"] != previous["activity"]
     past_without_record = [r for r in rows if r["status"] == "done" and not r["is_recorded"]]
     assert past_without_record and all(r["certainty"] == "unrecorded" for r in past_without_record)
@@ -266,7 +271,7 @@ def test_college_real_campus_meals_and_free_time_use_their_own_day_shape(worlds)
     snap, ui = view(worlds["college"])
     world = worlds["college"]
     rows = ui["schedule"]
-    # 起床（07:10）之后的作息从上午开始；断电所在的深夜必须独立成组，不硬塞进高中式早读。
+    # 起床后的作息从上午开始；断电所在的深夜必须独立成组，不硬塞进高中式早读。
     assert [g["id"] for g in ui["day_stages"]] == ["morning", "forenoon", "noon", "afternoon", "evening", "night"]
     assert all("在校" != g["title"] and "放学后" != g["title"] for g in ui["day_stages"])
     flattened = [r["id"] for g in ui["day_stages"] for r in g["rows"]]
@@ -277,8 +282,15 @@ def test_college_real_campus_meals_and_free_time_use_their_own_day_shape(worlds)
     assert {r["id"] for r in meals} >= {"breakfast", "lunch", "dinner"}
     for meal in meals:
         canteen = meal["meal"]
-        assert meal["is_recorded"] and meal["evidence_label"] == "食堂记录"
-        assert meal["location"] == canteen["venue"] and "食堂" in canteen["venue"]
+        assert meal["is_recorded"]
+        if canteen.get("to_go"):
+            assert meal["evidence_label"] == "楼下早餐带走记录" and "楼下早餐店" in meal["location"]
+        elif "食堂" in canteen["venue"]:
+            assert meal["evidence_label"] == "食堂记录" and meal["location"] == canteen["venue"]
+        elif canteen["venue"] == "家":
+            assert meal["evidence_label"] == "家里用餐记录" and meal["location"] == "家"
+        else:
+            assert meal["evidence_label"] == "校外用餐记录" and meal["location"] == canteen["venue"]
         for key in ("venue", "dish", "price", "quality", "taste"):
             assert canteen.get(key) not in (None, ""), (meal["id"], key)
         assert float(canteen["price"]) >= 0
@@ -613,8 +625,9 @@ def test_rendered_college_has_no_highschool_window_language_and_shows_real_meals
     for row in meals:
         meal = row["meal"]
         assert shown(rendered, '<b class="dish">' + html_mod.escape(str(meal["dish"])) + "</b>")
-        assert shown(rendered, '<span class="venue">' + html_mod.escape(str(meal["venue"])) + "</span>")
-        assert '<span class="price">¥%d</span>' % int(float(meal["price"])) in rendered
+        shown_venue = "楼下早餐店 · 买了路上吃" if meal.get("to_go") else str(meal["venue"])
+        assert shown(rendered, '<span class="venue">' + html_mod.escape(shown_venue) + "</span>")
+        assert '<span class="price">¥%d</span>' % int(float(meal["price"]) + 0.5) in rendered
         q = max(0.0, min(1.0, float(meal["quality"])))
         assert "品质 %d / 100" % int(q * 100 + 0.5) in rendered
         assert "口味 · " + html_mod.escape(str(meal["taste"])) in rendered

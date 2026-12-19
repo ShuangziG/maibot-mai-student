@@ -52,7 +52,8 @@ _NAMES: Dict[str, str] = {
     "wake": "起床洗漱",
     "morning_exercise": "早操·晨跑",
     "commute": "出门通勤",
-    "arrive": "到校·出操",
+    "arrive": "到校",
+    "before_class": "课前自由",
     "morning_study": "早读",
     "exercise": "大课间·出操",
     "break_1": "课间",
@@ -158,8 +159,10 @@ _PLANS: Dict[str, Tuple[Tuple[str, str, str], ...]] = {
     #: 按真实课表排：早读 7:40、七节正课、大课间固定在第一节下课后、
     #: 下午没有大课间、晚自习两节各 40 分钟（20:10 / 21:00），21:40 放学。
     PLAN_TEACHING: (
-        ("sleep", "00:00", "06:50"),
-        ("commute", "06:50", "07:20"),          # 走读出门；住宿档改成起床+早操
+        ("sleep", "00:00", "06:20"),
+        ("wake", "06:20", "06:40"),             # 洗漱、穿衣、找校牌
+        ("breakfast", "06:40", "07:00"),        # 在家吃早饭，不拿通勤时间凑一顿饭
+        ("commute", "07:00", "07:20"),          # 走读出门
         ("arrive", "07:20", "07:40"),           # 到校、交作业、抄板报
         ("morning_study", "07:40", "08:00"),    # 早读
         ("period_1", "08:00", "08:45"),
@@ -242,9 +245,9 @@ def home_place(difficulty: str) -> str:
 #: 三档难度的裁剪规则：(计划种类, 难度) -> ((起, 止, 换成哪个 key), ...)
 #: 简单档＝走读五天、无早晚自习、07:50 到校；困难档＝住宿六天、两节晚自习。
 _EDITS: Dict[Tuple[str, str], Tuple[Tuple[str, str, str], ...]] = {
-    #: 简单档：走读五天、没有早读（7:40 到校）、只有一节晚自习，21:00 之后回家
+    #: 简单档：走读五天、没有早读（7:40 到校，课前自由活动）、只有一节晚自习，21:00 之后回家
     (PLAN_TEACHING, DIFFICULTY_EASY): (
-        ("07:40", "08:00", "arrive"),
+        ("07:40", "08:00", "free_am"),
         ("21:00", "21:55", "commute_home"),
         ("21:55", "22:30", "home_evening"),
         ("22:30", "23:30", "home_evening"),
@@ -256,11 +259,7 @@ _EDITS: Dict[Tuple[str, str], Tuple[Tuple[str, str, str], ...]] = {
         ("21:55", "22:30", "commute_home"),
         ("22:30", "23:30", "home_evening"),
     ),
-    #: 困难档：住宿六天，06:00 起床、早操，晚自习两节照旧
-    (PLAN_TEACHING, DIFFICULTY_HARD): (
-        ("06:00", "06:50", "wake"),
-        ("06:50", "07:20", "morning_exercise"),
-    ),
+    #: 困难档：住宿六天；教学日早晨同样按 06:50±5 分钟起床，晚自习两节照旧。
     (PLAN_WEEKEND, DIFFICULTY_EASY): (
         ("00:00", "09:00", "sleep"),
     ),
@@ -269,6 +268,53 @@ _EDITS: Dict[Tuple[str, str], Tuple[Tuple[str, str, str], ...]] = {
     ),
 }
 
+
+#: 上学日固定到校边界与可变的起床、洗漱、早饭。07:40 是到校，不是提前二十分钟
+#: 到校再交作业或早操；第一节课/早读从 07:40 起，之前不再硬插学校统一活动。
+SCHOOL_ARRIVAL_MIN = 7 * 60 + 40
+MORNING_WAKE_BASE = 6 * 60 + 50
+MORNING_WAKE_JITTER = 5
+HOME_BREAKFAST_MINUTES = 15
+MORNING_HOME_THRESHOLD_MINUTES = 42
+
+
+def morning_segments(stage: str, difficulty: str, wake_jitter: Optional[int] = None) -> List["_Seg"]:
+    """教学日清晨：06:50±5 分钟起，洗漱 5–9 分钟，再决定在家吃或楼下带着走。
+
+    wake_jitter 由 rhythm 用（seed, day）确定性给出，缺省为 0。走读生 07:40
+    到校；时间够就在家坐 15 分钟吃，不够就在楼下早餐店买了，余下路程边走边吃。
+    住宿生没有通勤，洗漱后直接去食堂。这里只排时间，菜单、地点和扣款由 meals 决定。
+    """
+    try:
+        j = max(-MORNING_WAKE_JITTER, min(MORNING_WAKE_JITTER, int(round(float(wake_jitter or 0)))))
+    except (TypeError, ValueError, OverflowError):
+        j = 0
+    diff = normalize_difficulty(difficulty)
+    st = str(stage or "senior").strip().lower()
+    wake = MORNING_WAKE_BASE + j
+    wash = 5 + ((j + 5) * 4) // 10  # 5..9 分钟，不把二十当默认
+    washed = wake + wash
+    segs = [_Seg("sleep", 0, wake), _Seg("wake", wake, washed)]
+    if st in ("junior", "senior") and is_boarding(diff):
+        ends = min(SCHOOL_ARRIVAL_MIN, washed + HOME_BREAKFAST_MINUTES)
+        segs.append(_Seg("breakfast", washed, ends))
+        if ends < SCHOOL_ARRIVAL_MIN:
+            # 住校生不用赶路；吃完离早读还有一会儿，留白就行，不硬塞早操或交作业。
+            segs.append(_Seg("before_class", ends, SCHOOL_ARRIVAL_MIN))
+        return segs
+    available = SCHOOL_ARRIVAL_MIN - washed
+    if available >= MORNING_HOME_THRESHOLD_MINUTES:
+        # 够 15 分钟吃完、还留至少 27 分钟出门，才坐下吃。
+        ends = washed + HOME_BREAKFAST_MINUTES
+        segs.append(_Seg("breakfast", washed, ends))
+    else:
+        # 起迟了一点：下楼买份能拿走的，早餐 + 步行合在这段通勤里。
+        grab = 8 + max(0, min(3, j - 2))
+        ends = min(SCHOOL_ARRIVAL_MIN, washed + grab)
+        segs.append(_Seg("breakfast", washed, ends))
+    if ends < SCHOOL_ARRIVAL_MIN:
+        segs.append(_Seg("commute", ends, SCHOOL_ARRIVAL_MIN))
+    return segs
 
 # ---------------------------------------------------------------- 在家的那一天
 
@@ -598,6 +644,7 @@ def slots_for_kind(
     wake: Optional[int] = None,
     awake_until: Optional[int] = None,
     evening: Optional[str] = None,
+    wake_jitter: Optional[int] = None,
 ) -> List[Slot]:
     """按「计划种类 + 难度档」生成当天完整时段表（已裁剪、已合并、已编号）。
 
@@ -606,6 +653,7 @@ def slots_for_kind(
     - bedtime     今晚几点睡（写在当天分钟轴上，可以超过 1440 表示过了零点）
     - awake_until 昨天熬到几点才睡：今天 00:00 到这一刻之间她其实还醒着
     - evening     走读的教学日放学后怎么过：school＝照制度上晚自习，loose＝回家自由安排
+    - wake_jitter 上学日 06:50 起床的浮动分钟数（-5..+5），只影响清晨；不改周末懒觉
     """
     diff = normalize_difficulty(difficulty)
     kind = plan if plan in _PLANS or plan == PLAN_WEEKEND else PLAN_WEEKEND
@@ -613,6 +661,10 @@ def slots_for_kind(
         segs = _home_segs(wake, bedtime, diff)
     else:
         segs = [_Seg(key, _parse_hm(a), _parse_hm(b)) for key, a, b in _PLANS[kind]]
+        if kind == PLAN_TEACHING:
+            segs = morning_segments("senior", diff, wake_jitter)
+            # 07:40 到校后直接接学校原有早读/正课；旧的 arrive/早操不再追加。
+            segs.extend(s for s in [_Seg(k, _parse_hm(a), _parse_hm(b)) for k, a, b in _PLANS[kind]] if s.start_min >= SCHOOL_ARRIVAL_MIN)
         for start, end, key in _EDITS.get((kind, diff), ()):  # 裁剪规则是数据，不是 if 堆
             segs = _apply_edit(segs, _parse_hm(start), _parse_hm(end), key)
         if (kind == PLAN_TEACHING and str(evening or "") == EVENING_LOOSE
@@ -650,9 +702,10 @@ def slot_at_kind(
     wake: Optional[int] = None,
     awake_until: Optional[int] = None,
     evening: Optional[str] = None,
+    wake_jitter: Optional[int] = None,
 ) -> Slot:
     slots = slots_for_kind(plan, difficulty, bedtime=bedtime, wake=wake,
-                           awake_until=awake_until, evening=evening)
+                           awake_until=awake_until, evening=evening, wake_jitter=wake_jitter)
     minute = hhmm.hour * 60 + hhmm.minute
     for slot in slots:
         if slot.contains_min(minute):

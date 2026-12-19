@@ -51,6 +51,64 @@ log = logging.getLogger(__name__)
 #: 归一化到 0..1 的慢变量（money 单独处理，单位是元）
 _NEED_KEYS = ("sleep_debt", "fatigue", "hunger", "stress", "mood", "health", "focus")
 
+#: 用量账本的功能显示名。账本保留原始键，页面只拿展示所需白名单。
+_USAGE_LABELS = {"narrative": "校园叙事", "polish": "表达润色", "online": "联网补充", "other": "其他模型调用"}
+
+def _usage_label(feature: Any) -> str:
+    key = str(feature or "")
+    return _USAGE_LABELS.get(key, key or "其他模型调用")
+
+def _usage_cost_state(row: Dict[str, Any]) -> str:
+    calls = int(row.get("calls") or 0)
+    known = int(row.get("known_calls") or 0)
+    priced = int(row.get("known_cost_calls") or 0)
+    unpriced = int(row.get("unpriced_calls") or 0)
+    unknown = int(row.get("unknown_usage_calls") or 0)
+    if calls > 0 and known == 0:
+        return "unknown_usage"
+    if priced > 0:
+        return "partial_estimated" if unpriced > 0 or known < calls else "estimated"
+    return "partial_unknown" if unknown > 0 else "unpriced"
+
+def _usage_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """账本行 → 用量页的白名单字段；未知用量保持 null，不改成 0。"""
+    known = bool(row.get("usage_known"))
+    estimated = row.get("cost_status") == "estimated" and row.get("estimated_cost") is not None
+    if not known:
+        cost_state = "unknown_usage"
+    else:
+        cost_state = "estimated" if estimated else "unpriced"
+    return {
+        "at": row.get("at_local"),
+        "feature": row.get("feature"),
+        "label": _usage_label(row.get("feature")),
+        "task_name": row.get("task_name") or "",
+        "status": row.get("status") or "error",
+        "elapsed_ms": row.get("elapsed_ms"),
+        "model": row.get("returned_model") or row.get("requested_model") or "",
+        "prompt_tokens": row.get("prompt_tokens") if known else None,
+        "completion_tokens": row.get("completion_tokens") if known else None,
+        "total_tokens": row.get("total_tokens") if known else None,
+        "cache_hit_tokens": row.get("cache_hit_tokens") if known else None,
+        "cache_state": row.get("cache_state"),
+        "estimated_cost_yuan": row.get("estimated_cost") if estimated else None,
+        "cost_state": cost_state,
+    }
+
+def _usage_totals(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "feature": row.get("feature"), "label": _usage_label(row.get("feature")),
+        "calls": row.get("calls", 0), "ok_calls": row.get("ok_calls", 0), "error_calls": row.get("error_calls", 0),
+        "known_calls": row.get("known_calls", 0), "unknown_usage_calls": row.get("unknown_usage_calls", 0),
+        "input_tokens": row.get("input_tokens", 0), "output_tokens": row.get("output_tokens", 0),
+        "total_tokens": row.get("total_tokens", 0), "cached_tokens": row.get("cached_tokens", 0),
+        "known_cache_calls": row.get("known_cache_calls", 0),
+        "known_cost_calls": row.get("known_cost_calls", 0), "unpriced_calls": row.get("unpriced_calls", 0),
+        "cost_micros": row.get("cost_micros"),
+        "estimated_cost_yuan": row.get("estimated_cost"),
+        "cost_state": _usage_cost_state(row),
+    }
+
 #: 干预动作：前端只传 kind，代价与效果都写在后端（前端负责把 cost 显示出来）
 _INTERVENTIONS: Dict[str, Dict[str, Any]] = {
     "ask_leave": {
@@ -492,6 +550,10 @@ def _schedule_rows(snap: Dict[str, Any], state: Any = None, stage: Optional[str]
         if event:
             place = str(canteen.get("venue") or campus.get("place") or narrative.get("place") or meta.get("place") or fallback_place)
             text = str((event or {}).get("text") or narrative.get("cue") or meta.get("action") or "").strip()
+            # 楼下买了带走的早饭也是校外店家，但别让手帐写成坐在店里慢慢吃。
+            takeaway = bool(canteen) and ("一边走一边吃" in text or "楼下早餐店买了" in str(canteen.get("reason") or ""))
+            if takeaway:
+                place = "楼下早餐店（路上吃）"
             if not text and canteen:
                 text = "在%s吃了%s" % (place, str(canteen.get("dish") or "一餐"))
             if not text:
@@ -506,7 +568,13 @@ def _schedule_rows(snap: Dict[str, Any], state: Any = None, stage: Optional[str]
             if canteen:
                 row["meal"] = dict(canteen)
                 venue = str(canteen.get("venue") or "")
-                row["evidence_label"] = ("食堂记录" if "食堂" in venue else ("宿舍用餐记录" if any(w in venue for w in ("宿舍", "寝室")) else ("家里用餐记录" if "家" in venue else "校外用餐记录")))
+                if takeaway:
+                    row["meal"]["to_go"] = True
+                    row["evidence_label"] = "楼下早餐带走记录"
+                    if "一边走一边吃" in text:
+                        row["meal"]["venue"] = "楼下早餐店·带走"
+                else:
+                    row["evidence_label"] = ("食堂记录" if "食堂" in venue else ("宿舍用餐记录" if any(w in venue for w in ("宿舍", "寝室")) else ("家里用餐记录" if "家" in venue else "校外用餐记录")))
             continue
         tentative = generic_free
         if status == "todo":
@@ -927,6 +995,43 @@ class WebUI:
         return view
 
     # ---- 读
+
+    @API("ui_token_usage", description="本插件真实模型调用用量：近 14 天摘要、分功能/分日与最近 30 笔")
+    async def ui_token_usage(self) -> dict:
+        """只读用量账本；不推进世界、不触发模型调用，也不改任何状态。"""
+        ledger = getattr(self, "_usage", None)
+        if ledger is None:
+            return {"ok": False, "error": "用量账本尚未就绪，可以稍后重新查账"}
+        try:
+            raw_summary = ledger.summary(days=14)
+            raw_recent = ledger.recent(30)
+            versions = ledger.price_versions()
+            summary = dict(raw_summary)
+            features = summary.pop("by_feature", {}) or {}
+            days = summary.pop("by_day", {}) or {}
+            summary["estimated_cost_yuan"] = summary.pop("estimated_cost", None)
+            versions = [str(item.get("version")) for item in versions if isinstance(item, dict) and item.get("version")]
+            summary["pricing_version"] = ("；".join(versions) if versions else "未配置（只记实际用量）")
+            summary["currency"] = summary.get("currency") or "CNY"
+            by_feature = [_usage_totals({**row, "feature": key}) for key, row in features.items() if isinstance(row, dict)]
+            by_feature.sort(key=lambda row: (-int(row.get("total_tokens") or 0), str(row.get("feature") or "")))
+            by_day = []
+            for day in sorted(days):
+                item = _usage_totals(days[day])
+                item["date"] = day
+                by_day.append(item)
+            return {
+                "ok": True,
+                "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                "range_days": 14,
+                "summary": summary,
+                "by_feature": by_feature,
+                "by_day": by_day,
+                "recent": [_usage_row(row) for row in raw_recent],
+            }
+        except Exception as exc:  # noqa: BLE001 - 界面只收到可读错误，原因留在日志
+            log.warning("读取 LLM 用量账本失败：%s: %s", type(exc).__name__, exc)
+            return {"ok": False, "error": "用量账本暂时读不出来，可以稍后重新查账"}
 
     @API("ui_snapshot", description="整份只读视图（world.snapshot()）")
     async def ui_snapshot(self) -> dict:

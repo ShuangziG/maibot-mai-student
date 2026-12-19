@@ -177,7 +177,7 @@ def test_college_weekends_have_no_classes_and_bounds_can_make_the_night_later():
     # 个人想熬到零点后也必须断电：边界截回 23:30，昨夜的凌晨自由段不能盖掉它。
     owl = cr.slots_for("college", "easy", clock.PLAN_TEACHING, bounds={"bedtime": 24 * 60 + 20, "awake_until": 50})
     assert len({s.id for s in owl}) == len(owl) and sum(s.minutes for s in owl) == 1440
-    assert owl[0].kind == clock.KIND_SLEEP and owl[0].end_min == 7 * 60 + 40
+    assert owl[0].kind == clock.KIND_SLEEP and owl[0].end_min == clock.MORNING_WAKE_BASE
     blackout = next(s for s in owl if s.id == "sleep_late")
     assert blackout.kind == clock.KIND_SLEEP and blackout.start_min == cut
     assert any(s.kind == clock.KIND_FREE and s.start_min >= 21 * 60 for s in owl if s.id.startswith("free_night"))
@@ -303,7 +303,13 @@ def test_junior_life_covers_canteen_walk_home_friends_interests_and_moderate_cla
     s = make_state("junior", diff)
     pairs = day_events(s, "junior", diff)
     by_id = {slot.id: ev for slot, ev in pairs}
-    assert any("食堂" in ev.text or ev.meta.get("venue") == "食堂" for _, ev in pairs)
+    # 走读生有钱时午饭/晚饭可以去校门口小店；住校生才三餐都在食堂。
+    meal_venues = {(((ev.meta or {}).get("canteen") or {}).get("venue") or ev.meta.get("venue")) for slot, ev in pairs if slot.kind == "meal"}
+    if diff == "hard":
+        assert "食堂" in meal_venues and "校外小店" not in meal_venues
+    else:
+        assert meal_venues & {"食堂", "校外小店"}, meal_venues
+        assert any("校外" in ev.text or "食堂" in ev.text for slot, ev in pairs if slot.kind == "meal")
     assert "commute_home" in by_id or "dorm" in by_id
     if diff == "easy":
         assert by_id["commute_home"].meta["campus"]["place"] == "回家路上"

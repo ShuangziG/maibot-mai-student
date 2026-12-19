@@ -65,7 +65,7 @@ except ImportError:  # 单测以插件目录为根
 
 
 _Seg = clock._Seg
-_ALL_KEYS = ("bedtime", "wake", "awake_until", "evening")
+_ALL_KEYS = ("bedtime", "wake", "awake_until", "evening", "wake_jitter")
 
 # ---------------------------------------------------------------- 时段名与类型
 
@@ -564,7 +564,7 @@ def _weekend_segs(stage: str, diff: str, bounds: Any) -> List[Any]:
 
 
 def _apply_bounds_to_segs(segs: List[Any], bounds: Any, *, allow_bedtime: bool = True) -> List[Any]:
-    """把外部作息边界落进表里；只认 clock 的四个键，不认识的忽略。"""
+    """把晚睡边界落进表里；清晨的 wake_jitter 已在 morning_segments 中使用。"""
     if allow_bedtime:
         bed = _bounds_get(bounds, "bedtime")
         if bed is not None:
@@ -639,7 +639,13 @@ def slots_for(stage: Any, difficulty: Any = None, plan: Any = None, bounds: Any 
         return _senior_slots(diff, plan_key, bounds)
     if st == STAGE_JUNIOR:
         if plan_key == clock.PLAN_TEACHING:
-            segs = _spec_to_segs(_JUNIOR_FIXED[(diff, clock.PLAN_TEACHING)])
+            old = _spec_to_segs(_JUNIOR_FIXED[(diff, clock.PLAN_TEACHING)])
+            drop = {"sleep", "wake", "breakfast", "commute", "arrive", "morning_exercise"}
+            rest = [s for s in old if s.start_min >= clock.SCHOOL_ARRIVAL_MIN and s.key not in drop]
+            segs = clock.morning_segments(st, diff, _bounds_get(bounds, "wake_jitter"))
+            if rest:
+                _append(segs, "free_morning", segs[-1].end_min, rest[0].start_min)
+                segs.extend(rest)
             segs = _apply_bounds_to_segs(segs, bounds)
         elif plan_key == clock.PLAN_WEEKEND_RETURN:
             segs = _spec_to_segs(_JUNIOR_FIXED[(DIFFICULTY_HARD, clock.PLAN_WEEKEND_RETURN)])
@@ -650,7 +656,13 @@ def slots_for(stage: Any, difficulty: Any = None, plan: Any = None, bounds: Any 
         return _build_slots(st, segs)
     # college
     if plan_key == clock.PLAN_TEACHING:
-        segs = _spec_to_segs(_COLLEGE_FIXED[(diff, clock.PLAN_TEACHING)])
+        old = _spec_to_segs(_COLLEGE_FIXED[(diff, clock.PLAN_TEACHING)])
+        drop = {"sleep", "wake", "breakfast", "commute", "arrive", "morning_exercise"}
+        rest = [s for s in old if s.start_min >= clock.SCHOOL_ARRIVAL_MIN and s.key not in drop]
+        segs = clock.morning_segments(st, diff, _bounds_get(bounds, "wake_jitter"))
+        if rest:
+            _append(segs, "free_morning", segs[-1].end_min, rest[0].start_min)
+            segs.extend(rest)
         segs = _apply_bounds_to_segs(segs, bounds)
     else:
         # 大学周末/节假日/开放日：PLAN_WEEKEND_RETURN 也按开放周末处理
@@ -961,6 +973,9 @@ def meal_at_home(state: Any, slot: Any, *, stage: Any = None,
     if st == STAGE_COLLEGE:
         name = str(getattr(slot, "name", "") or "")
         low_id = sid.lower()
+        if sid == "breakfast":
+            # 早起够时间才坐下吃；短早餐是楼下买了带走，不当作校园食堂或家里现做。
+            return int(getattr(slot, "minutes", 0) or 0) >= clock.HOME_BREAKFAST_MINUTES
         if any(word in name for word in ("夜宵", "宵夜", "夜间", "半夜", "深夜")) or any(
                 word in low_id for word in ("supper", "midnight", "night_snack", "late_night")):
             return True
@@ -986,12 +1001,25 @@ def meal_at_home(state: Any, slot: Any, *, stage: Any = None,
             # 周日傍晚返校后，晚饭和晚自习都在学校。
             return sid != "dinner"
         if st == STAGE_SENIOR:
-            # 高中旧流程仍由 clock/学校日程决定，不在校日常规三餐按在校处理。
+            # 高中不再把早饭算进「到校后的在校日程」。困难档住宿在校吃；
+            # 简单/普通档走读：早饭在家，午晚饭按当天是否已离校判断。
+            if diff == DIFFICULTY_HARD:
+                return False
+            if sid == "breakfast":
+                # 足够长才是坐下来在家吃；起迟了在楼下买了路上吃，不是在家场景。
+                return int(getattr(slot, "minutes", 0) or 0) >= clock.HOME_BREAKFAST_MINUTES
+            if sid == "dinner":
+                evening = str(bounds.get("evening") or "") if isinstance(bounds, Mapping) else ""
+                minute = _slot_minute(slot)
+                return bool(evening == clock.EVENING_LOOSE and minute is not None
+                            and minute >= clock.LOOSE_CUT_MIN)
             return False
+        if diff == DIFFICULTY_HARD:
+            return False  # 寄宿初中的早中晚都在校；短早饭也由学校食堂准备带走。
+        if sid == "breakfast":
+            return int(getattr(slot, "minutes", 0) or 0) >= clock.HOME_BREAKFAST_MINUTES
         if diff == DIFFICULTY_EASY:
-            return sid in ("breakfast", "dinner")
-        if diff == DIFFICULTY_NORMAL:
-            return sid == "breakfast"
+            return sid == "dinner"
         return False
     return False
 
@@ -1081,13 +1109,14 @@ def _make_event(state: Any, slot: Any, stage: str, category: str, in_school: boo
     )
 
 
-def _meal_view(state: Any, stage: str) -> Any:
-    """给 plan_meal 的只读视图：固定本次显式学段，共享真实钱包且不改它。"""
+def _meal_view(state: Any, stage: str, difficulty: Optional[str] = None) -> Any:
+    """给 plan_meal 的只读视图：固定本次显式学段/档位，共享真实钱包且不改它。"""
     return SimpleNamespace(
         stage=stage,
         career=None,
         evolution=None,
-        meta=SimpleNamespace(stage=stage),
+        meta=SimpleNamespace(stage=stage,
+            difficulty=(difficulty or clock.normalize_difficulty(_state_difficulty(state)))),
         needs=getattr(state, "needs", None),
     )
 
@@ -1101,7 +1130,7 @@ def _meal_event(state: Any, slot: Any, r: Any, *, stage: str, diff: str, in_scho
     # 与 world 共用同一个权威场景判定；上游的制度性 in_school 不再决定
     # 走读生饭菜地点或大学夜间/周末的餐食自由度。
     at_home = meal_at_home(state, slot, stage=stage, difficulty=diff)
-    plan = meals_mod.plan_meal(_meal_view(state, stage), slot, r, at_home=at_home)
+    plan = meals_mod.plan_meal(_meal_view(state, stage, diff), slot, r, at_home=at_home)
     text = str(plan["text"])
     menu = str(plan["name"])
     venue = str(plan["venue"])

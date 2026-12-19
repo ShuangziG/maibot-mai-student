@@ -598,7 +598,12 @@ def test_life_state_sleep_phase_blank_and_wake_time_crosses_midnight():
     assert snap["current"]["kind"] == "sleep"
     assert snap["sleep_phase"] == ""
     wake = datetime.fromisoformat(snap["sleep_until"])
-    assert wake.strftime("%H:%M") == "06:50"
+    # 起床围绕 06:50 按存档和日期浮动，直接从当天真实作息的 wake 槽取答案。
+    # 入睡可能已跨过零点，按快照实际所属日期取当天的 wake 槽。
+    subject_day = datetime.fromisoformat(snap['queried_at']).date()
+    _, day_slots = ls._slots_of(st, subject_day)
+    wake_slot = next(x for x in day_slots if x.id == "wake")
+    assert wake.strftime("%H:%M") == wake_slot.start
     assert wake.date().isoformat() == "2026-12-15"
     assert wake.tzinfo is not None
 

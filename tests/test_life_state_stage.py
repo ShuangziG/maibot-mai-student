@@ -153,10 +153,13 @@ def test_college_evening_is_dorm_free_or_blackout_never_senior_study():
         assert cur["location"] == "图书馆" and cur["kind"] == "free"
 
 
-@pytest.mark.parametrize("diff,expected_end", [("easy", "07:40"), ("normal", "07:10"), ("hard", "07:00")])
-def test_college_pinned_bedtime_has_real_blackout_sleep_boundary_and_morning_wake(diff, expected_end):
+@pytest.mark.parametrize("diff", DIFFS)
+def test_college_pinned_bedtime_has_real_blackout_sleep_boundary_and_morning_wake(diff):
     s = pin_midnight(make_state("college", diff))
     _, slots = ls._slots_of(s, MONDAY)
+    tuesday = MONDAY + timedelta(days=1)
+    _, next_slots = ls._slots_of(s, tuesday)
+    expected_end = next(x for x in next_slots if x.id == "wake").start
     late = next(x for x in slots if x.id == "sleep_late")
     assert (late.name, late.start, late.end, late.kind) == ("熄灯断电", "23:30", "24:00", clock.KIND_SLEEP)
     before = snap(s, "23:20")["current"]
@@ -168,7 +171,7 @@ def test_college_pinned_bedtime_has_real_blackout_sleep_boundary_and_morning_wak
     assert asleep["sleep_until"].startswith("2026-12-08T%s:00" % expected_end)
     assert "+08:00" in asleep["sleep_until"]
     # 次日早八/上午课继续和同一份校历、难度对齐，而不是把续睡报成 24:00。
-    morning = snap(s, expected_end)["current"]
+    morning = snap(s, expected_end, tuesday)["current"]
     assert morning["kind"] != "sleep"
     assert morning["location"] == "宿舍"
 
@@ -178,10 +181,13 @@ def test_junior_life_matches_day_student_or_boarding_reality(diff):
     s = make_state("junior", diff)
     _, slots = ls._slots_of(s, MONDAY)
     by_id = {x.id: x for x in slots}
-    # 真实初中：白天课程；低档不给早读/晚自习，正常档才加早读和单节晚自习。
-    if diff != "easy":
+    # 真实初中：低档不排早读，正常档保早读；住校档改在 06:50±5 起床、吃完早饭直接等节课。
+    if diff == "normal":
         assert by_id["morning_study"].kind == clock.KIND_STUDY
         assert snap(s, by_id["morning_study"].start)["current"]["summary"].startswith("早读：")
+    if diff == "hard":
+        assert "morning_study" not in by_id and "before_class" in by_id
+        assert "morning_exercise" not in by_id and "arrive" not in by_id
     assert len([x for x in slots if x.kind == clock.KIND_CLASS]) == (6 if diff == "easy" else 7)
     if diff == "easy":
         assert not any(x.kind == clock.KIND_STUDY for x in slots)

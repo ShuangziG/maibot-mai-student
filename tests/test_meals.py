@@ -93,8 +93,12 @@ def test_stage_sources_and_precedence():
 def test_old_saved_state_still_uses_senior_rules():
     old = _state(None, money=800)
     plan = _plan(old, at_home=False, meal="午餐", rng_seed=3)
-    assert plan["venue"] == "食堂" and plan["poor"] is False
-    assert plan["name"] in {d.name for d in meals._CAMPUS_LUNCH}
+    assert meals._stage_of(old) == "senior"
+    assert plan["venue"] in {"食堂", "校外小店"} and plan["poor"] is False
+    if plan["venue"] == "食堂":
+        assert plan["name"] in {d.name for d in meals._CAMPUS_LUNCH}
+    else:
+        assert plan["name"] in {d.name for d in meals._OUTSIDE_FOR_SCHOOL}
 
 
 # ---------------------------------------------------------------- 契约、纯净与品质
@@ -154,28 +158,36 @@ def test_money_does_not_change_this_meal_quality():
 
 @pytest.mark.parametrize("stage", ["junior", "senior", None])
 @pytest.mark.parametrize("meal", ["早餐", "午餐", "晚餐", "夜宵"])
-def test_secondary_in_school_only_has_campus_canteen(stage, meal):
+def test_secondary_boarding_only_has_campus_canteen(stage, meal):
     for money in (0, 3, 10, 18, 800):
-        plan = _plan(_state(stage, money), meal=meal, at_home=False, rng_seed=money + 1)
+        state = _state(stage, money)
+        state.meta.difficulty = "hard"  # 困难档在高中口径是住校，出不了校门
+        plan = _plan(state, meal=meal, at_home=False, rng_seed=money + 1)
         _assert_contract(plan, money)
         assert plan["venue"] == "食堂"
-    rich = _plan(_state(stage, 800), meal=meal, at_home=False, rng_seed=5)
+    state = _state(stage, 800)
+    state.meta.difficulty = "hard"
+    rich = _plan(state, meal=meal, at_home=False, rng_seed=5)
     assert rich["poor"] is False and len(rich["reason"]) > 0
-    assert "只能吃学校食堂" in rich["reason"]
+    assert "住校" in rich["reason"] or "不能出校门" in rich["reason"]
 
 
 def test_secondary_school_poor_transitions_but_still_eats_in_canteen():
     for stage in ("junior", "senior"):
         for meal, line in (("早餐", 12), ("午餐", 19), ("晚餐", 18)):
-            below = _plan(_state(stage, line - 0.1), meal=meal, at_home=False, rng_seed=12)
-            at = _plan(_state(stage, line), meal=meal, at_home=False, rng_seed=12)
+            low_state, ok_state = _state(stage, line - 0.1), _state(stage, line)
+            low_state.meta.difficulty = ok_state.meta.difficulty = "hard"  # 住校生固定在食堂比较预算档
+            below = _plan(low_state, meal=meal, at_home=False, rng_seed=12)
+            at = _plan(ok_state, meal=meal, at_home=False, rng_seed=12)
             assert below["poor"] is True and below["venue"] == "食堂"
             assert at["poor"] is False and at["venue"] == "食堂"
             assert below["name"] in {d.name for d in meals._CAMPUS_BUDGET[below["meal"]]}
             regular = meals._CAMPUS_BREAKFAST if below["meal"] == "其他" else (meals._CAMPUS_DINNER if below["meal"] == "晚餐" else meals._CAMPUS_LUNCH)
             assert at["name"] in {d.name for d in regular}
             assert below["defect"] is None or below["defect"]
-        zero = _plan(_state(stage, 0), meal="午餐", at_home=False, rng_seed=4)
+        zero_state = _state(stage, 0)
+        zero_state.meta.difficulty = "hard"
+        zero = _plan(zero_state, meal="午餐", at_home=False, rng_seed=4)
         assert zero["price"] == 0.0 and zero["poor"] is True and zero["venue"] == "食堂"
 
 
@@ -247,6 +259,7 @@ def test_actual_outside_meals_use_only_outside_reactions_at_every_taste():
 
     # 食堂普通餐有专门的呈现，不再与校外共用一句话；非难吃也没有被写成个人挑食。
     canteen = [_plan(_state("senior", 800), meal="午餐", at_home=False, rng_seed=s) for s in range(240)]
+    canteen = [p for p in canteen if p["venue"] == "食堂"]
     ordinary = [p for p in canteen if p["taste"] == "还行"]
     assert ordinary
     for plan in ordinary:
@@ -272,31 +285,34 @@ def test_secondary_breakfast_at_home_even_with_money(stage, meal):
 
 @pytest.mark.parametrize("stage", ["junior", "senior"])
 @pytest.mark.parametrize("meal", ["午餐", "晚餐"])
-def test_secondary_away_from_school_mixes_home_and_occasional_outings(stage, meal):
-    # 不锁死某个随机种子或精确比例：手头宽裕只是吃得起，仍然应该明显混合家中与校外，
-    # 在家吃的时候占多数，同时确实保留出去换口味的机会。
+def test_secondary_away_from_school_prefers_outings_with_money_but_can_eat_home(stage, meal):
+    # 走读生不在学校的午晚：有钱就常去校外换口味，不想出门时也可以在家吃。
+    # 不锁死某粒种子或精确概率，只确认两种生活都存在且宽裕时外出是常态。
     plans = [_plan(_state(stage, 800), meal=meal, at_home=True, rng_seed=s) for s in range(480)]
     outside = [p for p in plans if p["venue"] == "校外小店"]
     home = [p for p in plans if p["venue"] == "家"]
     assert len(outside) + len(home) == len(plans)
-    assert len(plans) * 0.18 <= len(outside) <= len(plans) * 0.50
-    assert len(home) > len(outside)
+    assert len(plans) * 0.68 <= len(outside) <= len(plans) * 0.90
+    assert len(home) >= len(plans) * 0.08
+    assert len(outside) > len(home)
     assert len({p["name"] for p in outside}) >= 8
     assert len({p["name"] for p in home}) >= 8
     for plan in plans:
         _assert_contract(plan, 800)
         assert plan["poor"] is False
     for plan in outside:
-        assert plan["name"] in {d.name for d in meals._OUTSIDE}
+        assert plan["name"] in {d.name for d in meals._OUTSIDE_FOR_SCHOOL}
         assert plan["text"].startswith("去校外小店吃了%s，" % plan["name"])
-        assert "手头也宽裕" in plan["reason"]
+        assert plan["price"] + meals.RESERVE <= 800.0
+        assert "窗" not in plan["reason"]  # 外出选择不拿只供住校生的固定窗口当借口
     for plan in home:
         assert plan["name"] in {d.name for d in meals._HOME_REGULAR}
         assert plan["text"].startswith("在家里吃了%s，" % plan["name"])
         assert "今天在家吃" in plan["reason"]
 
-    # 只想换口味不等于每顿都吃得起：最便宜的校外一餐是 14 元，还要留 5 元。
-    for money in (18.9, 18.99):
+    # 真想出门也得付得起。最便宜的校门口早饭/小吃 10 元，加 5 元应急预留，
+    # 14.9 元还能吃家里做的，不够跟风买一份 10 元的小吃再留底。
+    for money in (14.9, 14.99):
         tight = [_plan(_state(stage, money), meal=meal, at_home=True, rng_seed=s) for s in range(80)]
         assert {p["venue"] for p in tight} == {"家"}
 

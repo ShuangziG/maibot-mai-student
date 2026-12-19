@@ -33,10 +33,12 @@ try:
     from ..core.models import LifeEvent, WorldState
     from ..core.rng import chance, choice, jitter, seed_int
     from . import meals as meals_mod
+    from . import meal_dialogue as dialogue_mod
 except ImportError:  # pragma: no cover - 单测/冒烟以插件目录为根
     from core.models import LifeEvent, WorldState
     from core.rng import chance, choice, jitter, seed_int
     from sim import meals as meals_mod
+    from sim import meal_dialogue as dialogue_mod
 
 
 # ---------------------------------------------------------------- 常量
@@ -392,7 +394,9 @@ def _night_sleep(state: WorldState, slot: Any, prof: _Profile, r: Any) -> List[L
     hours = round(hours, 1)
     meta: Dict[str, Any] = {
         "sleep_hours": hours, "need_hours": need,
-        "night_owl": night_owl, "sleep_debt": round(n.sleep_debt, 3),
+        # 这是结算后的只读读数，不是待叠加的增量。字段名不能叫 sleep_debt，
+        # 否则引擎会把已经生效的睡债再当 delta 乘一遍（睡一觉反而更欠债）。
+        "night_owl": night_owl, "sleep_debt_after": round(n.sleep_debt, 3),
         "writeback": True,
     }
     sid = _slot_id(slot) or "sleep"
@@ -432,7 +436,11 @@ def _meal(state: WorldState, slot: Any, r: Any,
     选餐在 sim.meals.plan_meal 里完成；本函数负责扣款、补需求、落成事件及饭后用药。
     """
     n = state.needs
-    plan = meals_mod.plan_meal(state, slot, r, at_home=bool(at_home))
+    # 只有这一顿收到过对方的明确推荐才会带 preferred；用过即清，不延续成下一顿的偏好。
+    preferred = dialogue_mod.preferred_for(state, slot)
+    plan = meals_mod.plan_meal(state, slot, r, at_home=bool(at_home), preferred=preferred)
+    dialogue_mod.consume_preference(state, slot)
+    followed = bool(preferred and plan["venue"] == "校外小店" and plan["name"] == preferred)
     menu, cost, quality = str(plan["name"]), float(plan["price"]), float(plan["quality"])
     taste, poor, meal = str(plan["taste"]), bool(plan["poor"]), str(plan["meal"])
     venue, text, defect = str(plan["venue"]), str(plan["text"]), plan.get("defect")
@@ -445,11 +453,13 @@ def _meal(state: WorldState, slot: Any, r: Any,
     valence = _clamp((quality - 0.50) * 0.9, -0.6, 0.6)
     canteen = {"when": str(getattr(slot, "name", "") or ""), "quality": round(quality, 2),
                "taste": taste, "dish": menu, "venue": venue, "price": cost,
-               "defect": defect, "reason": plan.get("reason"), "poor": poor}
+               "defect": defect, "reason": plan.get("reason"), "poor": poor,
+               "recommendation": preferred or None, "followed_recommendation": followed}
     meta = {
         "food_quality": round(quality, 2), "taste": taste, "menu": menu,
         "cost": cost, "money_left": n.money, "meal": meal, "poor": poor,
         "writeback": True, "venue": venue, "defect": defect, "canteen": canteen,
+        "recommendation": preferred or None, "followed_recommendation": followed,
     }
     events = [_event(state, _slot_id(slot), "身体", text, valence,
                      ["身体", "吃饭", taste, venue], meta, 1.0)]

@@ -337,14 +337,22 @@ class WorldHooks(Hooks):
         #   上课日：白天到放学前；走读生放学后的自由时间是家里的，不算在校；
         #   住宿生的自由时间在宿舍/教室，仍算在校；
         #   周日返校那天的晚段，人已经回到学校了。
+        # 走读生到校前仍在家：起床、在家吃早饭都不能按“在校”送进食堂。
+        # 住宿生例外，清晨已经在学校生活区；到校门槛只约束走读两档。
+        reached_school = bool(boarding or int(getattr(slot, "start_min", 0) or 0) >= clock.SCHOOL_ARRIVAL_MIN)
         in_school = bool(
-            (plan == clock.PLAN_TEACHING
+            (plan == clock.PLAN_TEACHING and reached_school
              and (str(getattr(slot, "kind", "")) != clock.KIND_FREE or boarding)
              and not after_school_home)
             or (plan == clock.PLAN_WEEKEND_RETURN and slot_id in ON_CAMPUS_SLOT_IDS)
         )
-        # 高中沿用原走读/住校判定：晚自习变散学回家后，晚饭当然可以在家或校外吃。
-        physiology_home = not in_school
+        # 高中沿用原走读/住校判定；餐食口径与校园层及日程预览共用同一个 helper，
+        # 避免「07:00 还没出门，却被安排在学校食堂吃早饭」的两套真相。
+        physiology_home = (
+            campus_runtime.meal_at_home(state, slot, stage=stage,
+                difficulty=self._difficulty(state), bounds=day_bounds)
+            if str(getattr(slot, "kind", "")) == clock.KIND_MEAL else not in_school
+        )
 
         # 周末以前完全没有关系事件（social_ok = not home_day），等于整天只有她一个人。
         # 现在不按「是不是在家的一天」一刀切：在家的日子照样有人——家里人当面说，
@@ -545,11 +553,11 @@ class SimWorld:
                 except Exception:  # noqa: BLE001
                     pass
 
-    def tick(self, now: Optional[datetime] = None, origin: str = "catch_up") -> TickResult:
-        """同步推进。要写回身体/润色的部分留在 hooks 队列里，等 flush()。"""
+    def tick(self, now: Optional[datetime] = None, origin: str = "catch_up", hold: Any = None) -> TickResult:
+        """同步推进。hold 只用于饭点先问一句推荐，不改变其他时段的追平。"""
         self.ensure_roster()
         self._sync_body_flag()
-        result = self.engine.catch_up(now, origin=origin)
+        result = self.engine.catch_up(now, origin=origin, hold=hold)
         self.last_tick_result = result
         return result
 

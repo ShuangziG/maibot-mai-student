@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """插件配置与 WebUI 中文标签。
 
-约定（与麦织一致）：每个配置节是一个 PluginConfigBase 子类，字段用 setting() 带上中文
+约定：每个配置节是一个 PluginConfigBase 子类，字段用 setting() 带上中文
 label 与 hint，宿主据此自动生成配置页。选择型字段的**值本身就是中文**（下拉框显示的
 文字即字段值），内部代码用英文 token，边界处经 *_token() 翻译；旧英文值由
 *_normalize 归一化，不会丢。config_version 与插件版本同步推进——改了本节结构就要抬
@@ -286,6 +286,21 @@ class LLMSection(PluginConfigBase):
         le=120.0,
         description="超时立刻回退模板，不阻塞聊天。planner 比 utils 慢，默认给到 20 秒。",
     )
+    usage_cost_input: str = setting(
+        "本地估算单价：普通输入（元/百万 Token，选填）",
+        default="",
+        description="只用于用量页的本地试算，不是供应商报价。填写 0 表示你确认它免费；留空则不估算费用，仍统计真实 Token。",
+    )
+    usage_cost_cached: str = setting(
+        "本地估算单价：缓存命中输入（元/百万 Token，选填）",
+        default="",
+        description="与输入、输出单价一起填写才启用费用估算；不确定缓存如何计费就留空。",
+    )
+    usage_cost_output: str = setting(
+        "本地估算单价：输出（元/百万 Token，选填）",
+        default="",
+        description="同一套本地单价用于本插件的模型调用；混合模型或多档路由时只是粗略估算。",
+    )
 
     def task_for(self, kind: str) -> str:
         """按职责给出模型任务名：叙事走 narrative_task，润色走 polish_task。"""
@@ -376,6 +391,20 @@ class VoiceSection(PluginConfigBase):
         "允许主动说话",
         default=True,
         description="关掉后只有你找她时才回应。",
+    )
+    meal_ask_enabled: bool = setting(
+        "外出换口味时问问想吃啥",
+        default=True,
+        description="饭点想上去校外换口味时，她可能主动发一句问你推荐。你回了就按你的推荐吃；"
+                    "回得慢也没关系，过两三分钟她会催一句，等满五分钟没回就自己拿主意。",
+    )
+    meal_ask_chance: float = setting(
+        "这顿饭愿意开口问推荐的程度",
+        default=0.65,
+        ge=0.0,
+        le=1.0,
+        description="每次真打算去校外吃时询问推荐的意愿，0 表示这次不问直接自己选。"
+                    "主动说话开关、每日次数、免打扰和最短间隔仍照常生效。",
     )
     daily_limit: int = setting(
         "每日主动次数上限",
@@ -478,12 +507,12 @@ class OnlineSection(PluginConfigBase):
         description="写叙事时按需查学生日常、专业或食堂菜品做参考；优先走宿主自己的联网搜索。查询结果缓存，不把资料当成她真的去过。",
     )
     use_host_tools: bool = setting("优先用 MaiBot 自带搜索", default=True, description="宿主提供 web.search 时直接用，不在插件里另存一套搜索服务。")
-    use_installed_plugins: bool = setting("允许调用已安装的搜索插件", default=True, description="只在明确知道检索工具时补充；没有可用工具就安静退回已有资料。")
-    external_enabled: bool = setting("启用外部兼容搜索接口", default=False, description="可选：OpenAI 兼容的联网搜索端点。要填接口地址和模型，密钥建议放环境变量。")
-    api_base: str = setting("外部接口地址", default="", description="兼容搜索接口的根地址；不用外部接口就留空。")
-    api_key: str = setting("外部接口密钥", default="", description="可选。建议留空，改用下面的环境变量名，避免把密钥抄进配置文件。")
-    api_key_env: str = setting("密钥环境变量名", default="", description="例如 STUDENT_SEARCH_API_KEY；只有启用外部搜索时才会读取。")
-    model: str = setting("外部搜索模型", default="", description="兼容接口要求的模型名，留空则不发外部请求。")
+    use_installed_plugins: bool = setting("接入其他插件提供的搜索适配器", default=True, description="高级接入位：只有在代码中显式传入已安装的搜索适配器才会调用，不会自动扫描或调用任意其他插件；没有时照常用宿主搜索。")
+    external_enabled: bool = setting("启用外部模型补充（OpenAI 兼容对话接口）", default=False, description="可选：宿主搜索没有可用资料时，请另一个 OpenAI 兼容对话模型补充校园或菜品常识。这是模型生成参考，并非实时网页检索，不保证真实店铺或价格；要填接口根地址和模型名，密钥建议放环境变量。")
+    api_base: str = setting("外部模型接口根地址", default="", description="例如兼容服务的 /v1 地址；插件会向 /chat/completions 发请求。不用外部模型补充就留空。")
+    api_key: str = setting("外部模型接口密钥", default="", description="可选。优先留空并设置下面的环境变量名，避免把密钥明文抄进配置。")
+    api_key_env: str = setting("密钥环境变量名", default="", description="填保存密钥的环境变量名称，例如 STUDENT_SEARCH_API_KEY；只有启用外部模型补充且未直接填密钥时才读取。")
+    model: str = setting("外部模型名称", default="", description="外部对话模型名，留空则不发外部请求；接口返回的是生成文本，并非经过核验的实时搜索条目。")
     timeout_seconds: float = setting("搜索超时（秒）", default=8.0, ge=1.0, le=30.0, description="超时就跳过资料补充，叙事照常使用本地事实。")
     cache_ttl_minutes: int = setting("搜索结果记忆（分钟）", default=30, ge=1, le=1440, description="同一类查询在这段时间内复用结果，避免每句话都搜。")
     max_results: int = setting("最多保留几条", default=3, ge=1, le=5, description="留给叙事的资料上限。")

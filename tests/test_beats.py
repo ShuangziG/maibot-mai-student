@@ -185,7 +185,7 @@ def test_sleep_slot_has_no_beat():
 def test_content_gate_blocks_empty_slots():
     """没有内容的时段一律不出壳 —— 出了也只能写成「时间过得比想得快」。"""
     state = make_state()
-    empty = ("commute", "arrive", "cleaning_daily", "wash", "dorm", "before_sleep",
+    empty = ("commute", "before_class", "cleaning_daily", "wash", "dorm", "before_sleep",
              "sleep", "evening_free", "after_school", "prep")
     for sid in empty:
         slot = slot_by_id(sid)

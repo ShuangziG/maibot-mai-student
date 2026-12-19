@@ -360,8 +360,11 @@ def bounds(state: Any, day: date, cfg: Any = None) -> Dict[str, int]:
     awake_until = (awake_until // 5) * 5
     if wake:
         awake_until = min(awake_until, max(0, wake - 40))
+    # 上学日 06:50±5 分钟：纯函数落在每日边界里，不写回存档，也不扰动周末作息。
+    wake_jitter = rng_for(_seed(state), day.isoformat(), "rhythm", "wake").randint(
+        -clock.MORNING_WAKE_JITTER, clock.MORNING_WAKE_JITTER)
     return {"bedtime": bedtime, "wake": wake, "awake_until": awake_until,
-            "evening": evening_of(state, day, cfg)}
+            "evening": evening_of(state, day, cfg), "wake_jitter": wake_jitter}
 
 
 def record(state: Any, day: date, *, bedtime: Optional[int] = None,

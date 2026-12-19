@@ -605,7 +605,7 @@ function mealHTML(row){
   if(!m || typeof m !== "object") return "";
   var facts = [];
   if(m.dish) facts.push('<b class="dish">' + esc(m.dish) + "</b>");
-  if(m.venue) facts.push('<span class="venue">' + esc(m.venue) + "</span>");
+  if(m.venue) facts.push('<span class="venue">' + esc(m.to_go ? "楼下早餐店 · 买了路上吃" : m.venue) + "</span>");
   var p = Number(m.price);
   if(m.price != null && m.price !== "" && isFinite(p)) facts.push('<span class="price">' + esc(money(p)) + "</span>");
   var line = '<div class="meal-line"><span>这顿</span>' + facts.join('<span class="sep">·</span>') + "</div>";
@@ -1140,7 +1140,10 @@ function toolsCard(snap){
     '<div class="tools">' +
     '<div class="row"><span class="lbl">推进</span>' +
       '<button class="btn" type="button" id="refreshBtn" data-act="refresh" data-mode="tick"' + (VIEW.busy ? " disabled" : "") + ">推进到此刻</button>" +
-      '<button class="btn ghost" type="button" data-act="refresh" data-mode="settle">只结算当前时段</button></div>';
+      '<button class="btn ghost" type="button" data-act="refresh" data-mode="settle">只结算当前时段</button></div>' +
+    '<div class="row"><span class="lbl">账本</span>' +
+      '<button class="btn ghost" type="button" data-act="usage">看看 Token 用量 →</button>' +
+      '<span class="kv">每次聊天真实用量 · 费用是否估算看账本</span></div>';
   if(actions.length){
     out += '<div class="row"><span class="lbl">干预</span>';
     actions.forEach(function(a){
@@ -1200,6 +1203,11 @@ document.addEventListener("click", function(ev){
   var act = t.getAttribute("data-act");
   if(act === "tab"){ VIEW.tab = t.getAttribute("data-tab") || "today"; render(); return; }
   if(act === "reload"){ load(false); return; }
+  if(act === "usage"){
+    var host = window.maibot;
+    if(host && typeof host.navigate === "function"){ host.navigate("usage"); return; }
+    toast("当前宿主没有页面跳转功能"); return;
+  }
   if(act === "refresh"){ act2("refresh", {mode: t.getAttribute("data-mode") || "tick"}, "推进完了"); return; }
   if(act === "intervene"){ act2("intervene", {kind: t.getAttribute("data-kind") || ""}, "已经记下了"); return; }
   if(act === "week"){ var no = num(t.getAttribute("data-no"), 1); if(no >= 1) loadWeek(no); return; }

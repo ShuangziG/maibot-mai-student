@@ -78,7 +78,7 @@ def test_clock_three_difficulties_differ():
 
     # 都是 7 节课
     assert easy["class_count"] == normal["class_count"] == hard["class_count"] == 7
-    # 简单档只有一节晚自习，普通/困难两节；困难档多一段早操、起居更早
+    # 简单档只有一节晚自习，普通/困难两节；三档清晨都可以 06:50±5 起，到校后不再统一插早操
     # study 类含「早读 + 两节晚自习」，简单档只有一节晚自习、没有早读
     assert easy["counts"].get("study", 0) == 1
     assert normal["counts"].get("study", 0) == 3
@@ -87,7 +87,8 @@ def test_clock_three_difficulties_differ():
     assert "morning_study" not in easy_ids and "study_2" not in easy_ids
     hard_ids = {s.id for s in clock.slots_for("hard", 0)}
     normal_ids = {s.id for s in clock.slots_for("normal", 0)}
-    assert "morning_exercise" in hard_ids and "morning_exercise" not in normal_ids
+    assert not ({"morning_exercise", "arrive"} & hard_ids)
+    assert not ({"morning_exercise", "arrive"} & normal_ids)
     # 时段数与休息时长各不相同
     assert len({easy["slot_count"], normal["slot_count"], hard["slot_count"]}) == 3
     signatures = {
@@ -97,11 +98,14 @@ def test_clock_three_difficulties_differ():
 
 
 def test_clock_easy_has_no_morning_read():
-    """简单档没有早读：07:40 到校，08:00 直接第一节。"""
+    """简单档没有早读：洗漱后在家吃饭/楼下买了吃，07:40 到校，08:00 直接第一节。"""
     slots = {s.id: s for s in clock.slots_for("easy", 0)}
-    assert slots["commute"].start == "06:50"
-    # 早读那 20 分钟并进「到校」，所以到校段一路延伸到 08:00 上课
-    assert slots["arrive"].end == "08:00"
+    assert slots["wake"].start == "06:50" and slots["wake"].end == "06:57"
+    assert slots["breakfast"].start == "06:57" and slots["breakfast"].end == "07:12"
+    assert slots["commute"].start == "07:12" and slots["commute"].end == "07:40"
+    # 到校后的留白是自由活动，不是换名字的早读、交作业或早操。
+    assert slots["free_am"].start == "07:40" and slots["free_am"].end == "08:00"
+    assert "arrive" not in slots and "morning_exercise" not in slots
     assert "morning_study" not in slots
     assert slots["period_1"].start == "08:00"
     # 只有一节晚自习，21:00 之后回家
@@ -471,7 +475,7 @@ def test_engine_night_branch_over_12h():
     """
     engine = eng_mod.Engine(new_state())
     result = engine.catch_up(T0 + timedelta(hours=20))
-    assert any("夜间休眠" in n for n in result.notes)
+    assert any("补算" in n and "三餐" in n for n in result.notes)
     # 不是逐格补算：结算数远小于整天的时段数
     total_slots = len(clock.slots_for(engine.difficulty, T0.weekday()))
     assert 0 < result.slots_done < total_slots

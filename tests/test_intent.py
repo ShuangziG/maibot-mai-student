@@ -376,11 +376,18 @@ def test_loose_evening_events_are_home_events():
 
 def test_weekend_has_people_now():
     """以前 social_ok = not home_day，周末整天只有她一个人。"""
-    st = new_state()
-    world = SimWorld(st)
-    result = world.tick(datetime(2026, 12, 13, 12, 0))
-    kinds = {str(getattr(e, "kind", "")) for e in result.events}
-    assert "人际" in kinds, "周末一整天没有任何关系事件：%s" % sorted(kinds)
+    # 某个固定种子不一定每次抽样都撞上同学，但周末不能整片没人。多抽几局，
+    # 确认有人聊天、约着玩或线上说话，而且不靠在校课程才能触发。
+    seen = []
+    for seed in range(20261212, 20261232):
+        st = new_state(seed=seed)
+        world = SimWorld(st)
+        result = world.tick(datetime(2026, 12, 13, 12, 0))
+        kinds = {str(getattr(e, "kind", "")) for e in result.events}
+        assert not world.hooks.errors, world.hooks.errors
+        if "人际" in kinds:
+            seen.append(seed)
+    assert len(seen) >= 12, "二十个周末里只有 %d 个出现关系事件" % len(seen)
 
 
 # ---------------------------------------------------------------- 主动开口

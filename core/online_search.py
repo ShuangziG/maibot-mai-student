@@ -427,6 +427,7 @@ class OnlineSearchClient:
             except Exception:
                 ctx = plugin
         self._ctx = ctx
+        self._plugin = plugin
         self._http = http_client
         self._clock = clock or time.monotonic
         self._cache: "OrderedDict[tuple[str, int, int], tuple[float, SearchOutcome]]" = OrderedDict()
@@ -534,23 +535,46 @@ class OnlineSearchClient:
         key = self._config.resolved_api_key()
         if key:
             headers["Authorization"] = "Bearer " + key
+        started = time.perf_counter()
+
+        def account(raw: Any, call_status: str, error: str = "") -> None:
+            # 只有这个可选适配器真的向外部模型发起了请求才记账；宿主检索不算模型。
+            hook = getattr(self._plugin, "_record_external_search_usage", None)
+            if callable(hook):
+                try:
+                    hook(raw, status=call_status, elapsed_ms=int((time.perf_counter() - started) * 1000),
+                         requested_model=model, error=error)
+                except Exception:  # noqa: BLE001 - 记账故障不改变搜索降级
+                    pass
+
         try:
             response = await asyncio.wait_for(self._post_external(url, headers, payload), timeout=self._config.timeout_seconds)
         except asyncio.TimeoutError:
+            account(None, "timeout", "external_timeout")
             return None, "external_timeout"
+        except asyncio.CancelledError:
+            account(None, "cancelled", "external_cancelled")
+            raise
         except Exception as exc:
             # 固定类别，不把可能带请求细节或凭据的异常字符串带到提示。
-            return None, "external_error:" + (str(exc) if str(exc) == "httpx_unavailable" else type(exc).__name__)
+            kind = str(exc) if str(exc) == "httpx_unavailable" else type(exc).__name__
+            account(None, "error", "external_error:" + kind)
+            return None, "external_error:" + kind
         status = getattr(response, "status_code", 0)
         if status != 200:
+            account(None, "error", "external_http_" + str(status))
             return None, "external_http_" + str(status)
+        data: Any = None
         try:
             data = response.json()
             content = data["choices"][0]["message"]["content"]
         except Exception:
+            account(data if isinstance(data, Mapping) else None, "invalid", "external_response_invalid")
             return None, "external_response_invalid"
         if not isinstance(content, str):
+            account(data, "invalid", "external_response_invalid")
             return None, "external_response_invalid"
+        account(data, "ok")
         results = _parse_external_content(content, query=query, limit=limit, max_snippet=self._config.max_snippet_chars)
         if results:
             return results, ""

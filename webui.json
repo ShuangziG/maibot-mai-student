@@ -54,6 +54,21 @@
           }
         }
       }
+    },
+    {
+      "id": "usage",
+      "title": "Token 用量小账本",
+      "description": "看看麦麦聊天时用了多少 Token：分功能、分日、逐笔，费用只在你自己填过单价后做本地估算",
+      "icon": "chart",
+      "mode": "custom",
+      "entry": "webui/usage.html",
+      "layout": "document",
+      "queries": {
+        "usage": {
+          "api": "ui_token_usage",
+          "version": "1"
+        }
+      }
     }
   ]
 }

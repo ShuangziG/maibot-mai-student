@@ -1,0 +1,1028 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>麦麦的用量账本</title>
+<style>
+/* ============================================================ 暖纸手帐：只用本页内联资源 */
+:root{
+  --paper:#FBF8F1; --grid:#E9E3D5; --card:#FFFDF8; --line:#D8CFBC; --line-soft:#E9E1D1;
+  --ink:#3A332A; --ink2:#74695A; --ink3:#948674;
+  --pink:#F7A8B8; --pink-soft:#FCE4E9;
+  --yellow:#F6D46A; --yellow-soft:#FCF2CE;
+  --mint:#8FD9C0; --mint-soft:#DFF4EC;
+  --blue:#8EC5E8; --blue-soft:#E3F0FA;
+  --violet:#C3B1F0; --violet-soft:#EEE8FC;
+  --orange:#F5B181; --orange-soft:#FCE7D8;
+  --red:#C95540; --green:#247B61;
+  --sketch:255px 15px 225px 15px/15px 225px 15px 255px;
+  --sketch2:15px 225px 15px 255px/255px 15px 215px 15px;
+  --hand:"KaiTi","STKaiti","楷体","Kaiti SC","AR PL UKai CN",serif;
+  --body:var(--maibot-font-body,"Microsoft YaHei","PingFang SC",system-ui,sans-serif);
+  --shadow:rgba(58,51,42,.09); --shadow-strong:rgba(58,51,42,.16);
+}
+.dark{
+  --paper:#2A2620; --grid:#373128; --card:#332E26; --line:#4B4336; --line-soft:#3D362C;
+  --ink:#F1E9DA; --ink2:#CDBFAD; --ink3:#A99984;
+  --pink:#C9778B; --pink-soft:#4A2F36;
+  --yellow:#D2AD4F; --yellow-soft:#4A3F1E;
+  --mint:#5FA98F; --mint-soft:#274037;
+  --blue:#6C9FBE; --blue-soft:#243A4A;
+  --violet:#8B78C4; --violet-soft:#332C4C;
+  --orange:#C28A60; --orange-soft:#4A3222;
+  --red:#F0927E; --green:#77CFB1;
+  --shadow:rgba(0,0,0,.32); --shadow-strong:rgba(0,0,0,.44);
+}
+*{box-sizing:border-box}
+html{color-scheme:light dark}
+body{
+  margin:0;font-family:var(--body);color:var(--ink);line-height:1.6;
+  background-color:var(--paper);
+  background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);
+  background-size:26px 26px;
+  -webkit-font-smoothing:antialiased;
+}
+b,strong{font-weight:700}
+.page{max-width:1320px;margin:0 auto;padding:26px 30px 48px;container-type:inline-size}
+.page :focus{outline:2px dashed var(--red)!important;outline-offset:3px}
+.ledger-ready,.usage-grid{min-width:0}
+.usage-grid>*{min-width:0}
+
+/* ---------- 抬头 */
+header{display:flex;align-items:flex-end;justify-content:space-between;gap:14px 20px;flex-wrap:wrap;margin-bottom:18px}
+.brand{display:flex;align-items:center;gap:14px;min-width:0}
+.stamp{width:58px;height:58px;border:2px solid var(--red);border-radius:50%;flex:none;
+  display:flex;align-items:center;justify-content:center;transform:rotate(-8deg);
+  color:var(--red);font-family:var(--hand);font-size:15px;line-height:1.04;text-align:center;
+  background:var(--card);box-shadow:1px 2px 0 var(--shadow)}
+h1{font-family:var(--hand);font-size:32px;line-height:1.2;font-weight:700;letter-spacing:.8px;margin:0}
+.meta{font-size:13px;color:var(--ink2);margin-top:3px;overflow-wrap:anywhere}
+.header-side{display:flex;flex-direction:column;align-items:flex-end;gap:9px}
+.tags{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.tag{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;padding:3px 11px;
+  border:1.4px solid var(--ink);border-radius:var(--sketch2);background:var(--yellow-soft);
+  box-shadow:1px 2px 0 var(--shadow);white-space:nowrap}
+.tag-dot{width:7px;height:7px;border-radius:50%;background:var(--orange);border:1px solid var(--ink);flex:none}
+.actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.btn{font:600 14px/1.45 var(--body);padding:5px 14px;border:1.45px solid var(--ink);border-radius:var(--sketch2);
+  background:var(--card);color:var(--ink);cursor:pointer;box-shadow:1.5px 2px 0 var(--shadow);
+  transition:background-color .14s ease,transform .14s ease}
+.btn:hover{background:var(--yellow-soft)}
+.btn:active:not([disabled]){transform:translate(1px,1px);box-shadow:1px 1px 0 var(--shadow)}
+.btn.primary{background:var(--yellow-soft)}
+.btn.ghost{border-style:dashed;background:transparent;box-shadow:none}
+.btn.ghost:hover{background:var(--blue-soft)}
+.btn[disabled]{opacity:.55;cursor:default;box-shadow:none}
+.btn[hidden]{display:none}
+
+/* ---------- 纸卡、胶带与小标题 */
+.card{position:relative;background:var(--card);border:1.55px solid var(--ink);border-radius:var(--sketch);
+  padding:21px 22px 19px;margin-bottom:22px;box-shadow:3px 4px 0 var(--shadow);min-width:0}
+.card.alt{border-radius:var(--sketch2)}
+.card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-bottom:11px}
+.card-title{font-family:var(--hand);font-size:22px;font-weight:700;line-height:1.25;letter-spacing:.4px;margin:0}
+.card-sub{font-size:12.5px;color:var(--ink2);line-height:1.55;padding-top:3px}
+.tape{position:absolute;width:78px;height:24px;top:-12px;left:25px;transform:rotate(-3deg);
+  background:var(--yellow);opacity:.82;box-shadow:0 1px 2px rgba(0,0,0,.07);pointer-events:none}
+.tape.t-blue{background:var(--blue)} .tape.t-mint{background:var(--mint)} .tape.t-pink{background:var(--pink)} .tape.t-orange{background:var(--orange)}
+.section-mark{display:inline-block;width:9px;height:9px;margin-right:8px;border-radius:50%;border:1.2px solid var(--ink);vertical-align:1px;background:var(--mint)}
+.section-mark.yellow{background:var(--yellow)} .section-mark.orange{background:var(--orange)} .section-mark.blue{background:var(--blue)}
+.empty{padding:15px 3px 10px;color:var(--ink2);font-size:14px}
+.table-wrap{width:100%;overflow-x:auto}
+.table-note{margin-top:9px;font-size:12.5px;color:var(--ink2);line-height:1.65}
+
+/* ---------- 初次见面与空账本 */
+.welcome{padding:24px 26px 22px}
+.welcome-kicker{display:inline-block;font-family:var(--hand);font-size:15px;color:var(--red);font-weight:700;letter-spacing:.6px;margin-bottom:3px}
+.welcome h2{font-family:var(--hand);font-size:26px;line-height:1.3;letter-spacing:.3px;margin:0 0 7px}
+.welcome-lead{font-size:14.5px;color:var(--ink2);line-height:1.8;max-width:770px;margin:0}
+.welcome-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0 15px}
+.guide-tile{border:1.4px dashed var(--ink);border-radius:var(--sketch2);padding:11px 13px 12px;min-width:0}
+.guide-tile.t-a{background:var(--yellow-soft)} .guide-tile.t-b{background:var(--mint-soft)} .guide-tile.t-c{background:var(--blue-soft)}
+.guide-no{font-family:var(--hand);font-size:13px;color:var(--red);font-weight:700}
+.guide-tile h3{font-family:var(--hand);font-size:19px;line-height:1.35;margin:1px 0 3px}
+.guide-tile p{font-size:13px;line-height:1.7;color:var(--ink);margin:0}
+.welcome-foot{border-top:1.4px dashed var(--line);padding-top:11px;font-size:13px;line-height:1.75;color:var(--ink2);margin:0}
+.welcome-foot b{color:var(--ink)}
+
+/* ---------- 加载 / 出错 */
+.loading-card{padding:25px 26px 24px}
+.loading-title{font-family:var(--hand);font-size:23px;font-weight:700;line-height:1.35;margin:0 0 4px}
+.loading-copy{font-size:13.5px;color:var(--ink2);margin:0}
+.loading-sheet{display:grid;gap:8px;margin-top:16px;max-width:560px}
+.loading-sheet i{display:block;height:10px;border:1.3px dashed var(--line);border-radius:99px;background:var(--line-soft);opacity:.8}
+.loading-sheet i:nth-child(1){width:88%} .loading-sheet i:nth-child(2){width:67%} .loading-sheet i:nth-child(3){width:42%}
+.error-card{padding:24px 26px 23px;background:var(--card)}
+.error-kicker{font-size:13px;font-weight:700;color:var(--red);font-family:var(--hand);letter-spacing:.5px}
+.error-card h2{font-family:var(--hand);font-size:25px;line-height:1.35;margin:2px 0 10px}
+.error-reason{border:1.4px dashed var(--ink);border-radius:var(--sketch2);padding:10px 13px;background:var(--pink-soft);font-size:13.5px;line-height:1.7;overflow-wrap:anywhere;margin:0 0 10px}
+.error-help{font-size:13px;line-height:1.75;color:var(--ink2);margin:0 0 14px}
+.refresh-warning{display:flex;align-items:flex-start;gap:10px;background:var(--orange-soft);border:1.45px solid var(--ink);border-radius:var(--sketch2);padding:9px 13px;margin:0 0 16px;font-size:13px;line-height:1.7}
+.refresh-warning .stamp-mini{flex:none;font-family:var(--hand);font-size:13px;font-weight:700;color:var(--red);border:1.3px solid var(--red);border-radius:50%;width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;transform:rotate(-7deg);background:var(--card)}
+.refresh-warning p{margin:0;overflow-wrap:anywhere}
+
+/* ---------- 摘要里的提醒条 */
+.ledger-alert{display:flex;align-items:flex-start;gap:10px;background:var(--blue-soft);border:1.45px dashed var(--ink);border-radius:var(--sketch2);padding:9px 13px;margin:0 0 15px;font-size:13px;line-height:1.72}
+.ledger-alert.warm{background:var(--yellow-soft)}
+.alert-tag{flex:none;font-family:var(--hand);font-size:13px;font-weight:700;width:26px;height:26px;border:1.35px solid var(--ink);border-radius:var(--sketch2);display:inline-flex;align-items:center;justify-content:center;background:var(--card);margin-top:1px}
+.ledger-alert p{margin:0;min-width:0;overflow-wrap:anywhere}
+.ledger-alert b{color:var(--ink)}
+
+/* ---------- 四格用量摘要：像贴在纸上的小账签 */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin-bottom:22px}
+.kpi{position:relative;min-width:0;border:1.55px solid var(--ink);border-radius:var(--sketch2);padding:13px 15px 12px 17px;background:var(--card);box-shadow:2px 3px 0 var(--shadow);overflow:hidden}
+.kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--blue);border-right:1px solid var(--ink)}
+.kpi-total{background:var(--yellow-soft)} .kpi-total::before{background:var(--yellow)}
+.kpi-cache::before{background:var(--mint)} .kpi-cost::before{background:var(--orange)}
+.kpi-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.kpi-label{font-size:12.5px;font-weight:700;color:var(--ink2);letter-spacing:.02em}
+.kpi-no{font-family:var(--hand);font-size:12.5px;color:var(--ink3);white-space:nowrap}
+.kpi-value{font-family:var(--hand);font-size:30px;font-weight:700;line-height:1.22;letter-spacing:.2px;margin:1px 0 2px;
+  overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.kpi-cost .kpi-value{font-size:26px;padding-top:2px}
+.kpi-sub{font-size:12.5px;line-height:1.6;color:var(--ink2);overflow-wrap:anywhere}
+.kpi-sub b{color:var(--ink);font-weight:700}
+
+/* ---------- 主体双栏：趋势 + 功能账本 */
+.usage-grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,.9fr);gap:22px;align-items:stretch;margin-bottom:22px}
+.usage-grid>.card{margin-bottom:0}
+.trend-card{padding-bottom:17px}
+.metric-switch{display:inline-flex;align-items:center;gap:4px;padding:3px;border:1.35px solid var(--ink);border-radius:var(--sketch2);background:var(--paper);flex:none}
+.switch-btn{font:600 12.5px/1.5 var(--body);color:var(--ink2);background:transparent;border:1px solid transparent;border-radius:10px 8px 11px 8px;padding:3px 10px;cursor:pointer;white-space:nowrap}
+.switch-btn:hover{color:var(--ink);background:var(--yellow-soft)}
+.switch-btn.is-on{background:var(--card);color:var(--ink);border-color:var(--ink);box-shadow:1px 1px 0 var(--shadow)}
+.chart-wrap{width:100%;overflow-x:auto;overflow-y:hidden;padding:1px 0 2px;scrollbar-width:thin}
+.trend-svg{display:block;width:100%;min-width:480px;height:auto;font-family:var(--body);font-variant-numeric:tabular-nums}
+.trend-svg .grid-line{stroke:var(--line);stroke-width:1;stroke-dasharray:2 5}
+.trend-svg .axis-base{stroke:var(--ink);stroke-width:1.4;opacity:.72}
+.trend-svg .axis-tick{fill:var(--ink2);font-size:12px;font-weight:500}
+.trend-svg .axis-date{fill:var(--ink2);font-size:12px;font-weight:500}
+.trend-svg .axis-week{fill:var(--ink3);font-size:11.5px}
+.trend-svg .usage-bar{fill:var(--mint);stroke:var(--ink);stroke-width:1.35}
+.trend-svg .usage-bar.is-latest{fill:var(--yellow)}
+.trend-svg .bar-value{fill:var(--ink);font-size:12px;font-weight:700}
+.trend-svg .bar-zero{fill:var(--ink2);font-size:12px;font-weight:600}
+.trend-svg .bar-unknown{fill:var(--ink2);font-size:15px;font-weight:700}
+.trend-svg .unknown-guide{stroke:var(--ink3);stroke-width:1.15;stroke-dasharray:3 4}
+.trend-svg .trend-day:hover .usage-bar{stroke-width:2}
+.chart-caption{display:flex;flex-wrap:wrap;align-items:center;gap:5px 12px;font-size:12.5px;line-height:1.65;color:var(--ink2);margin-top:1px}
+.legend-pill{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.swatch{display:inline-block;width:12px;height:9px;border:1.1px solid var(--ink);border-radius:2px;background:var(--mint)}
+.swatch.yellow{background:var(--yellow)} .swatch.dash{background:var(--card);border-style:dashed}
+.chart-quiet{display:flex;align-items:center;gap:8px;background:var(--mint-soft);border:1.3px dashed var(--ink);border-radius:var(--sketch2);padding:6px 10px;font-size:12.5px;line-height:1.65;margin-top:8px;color:var(--ink)}
+.chart-empty{padding:28px 8px 24px;text-align:center;color:var(--ink2);font-size:13.5px;line-height:1.8;border:1.4px dashed var(--line);border-radius:var(--sketch2);background:var(--paper);margin:3px 0 5px}
+.chart-empty b{display:block;font-family:var(--hand);font-size:19px;color:var(--ink);font-weight:700;margin-bottom:2px}
+.day-book{margin-top:8px;border-top:1.4px dashed var(--line);padding-top:8px}
+.day-book summary{font-family:var(--hand);font-size:15.5px;font-weight:700;color:var(--ink2);cursor:pointer;width:fit-content;padding:1px 4px;border-radius:4px}
+.day-book summary:hover{color:var(--ink);background:var(--yellow-soft)}
+.day-book[open] summary{margin-bottom:3px}
+.tbl{width:100%;border-collapse:collapse;font-size:13.5px;font-variant-numeric:tabular-nums}
+.tbl th,.tbl td{padding:7px 7px;border-bottom:1.4px dashed var(--line);text-align:right;vertical-align:top}
+.tbl th:first-child,.tbl td:first-child{text-align:left}
+.tbl th{font-family:var(--hand);font-weight:400;color:var(--ink2);font-size:14.5px;white-space:nowrap}
+.tbl tbody tr:last-child td{border-bottom:none}
+.tbl tbody tr:hover td{background:color-mix(in srgb,var(--yellow-soft) 42%,transparent)}
+.day-tbl{font-size:13px}
+.day-tbl th,.day-tbl td{padding:6px 7px}
+.unit{font-size:11.5px;color:var(--ink3);font-weight:400;margin-left:2px}
+
+/* ---------- 功能账本 */
+.feature-card{display:flex;flex-direction:column}
+.feature-list{display:grid;gap:0;margin-top:1px}
+.feature-row{padding:10px 0 11px;border-bottom:1.4px dashed var(--line)}
+.feature-row:first-child{padding-top:3px}
+.feature-row:last-child{border-bottom:none;padding-bottom:2px}
+.feature-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.feature-name{font-size:14px;font-weight:700;line-height:1.55;overflow-wrap:anywhere;min-width:0}
+.feature-dot{display:inline-block;width:8px;height:8px;border-radius:50%;border:1.1px solid var(--ink);margin-right:7px;vertical-align:1px;background:var(--mint)}
+.feature-dot.blue{background:var(--blue)} .feature-dot.orange{background:var(--orange)} .feature-dot.yellow{background:var(--yellow)} .feature-dot.pink{background:var(--pink)}
+.feature-calls{font-size:12.5px;color:var(--ink2);white-space:nowrap;flex:none}
+.feature-meter{height:10px;border:1.3px solid var(--ink);border-radius:7px 9px 6px 8px;background:var(--card);overflow:hidden;margin:7px 0 6px}
+.feature-meter i{display:block;height:100%;min-width:0;background:var(--mint)}
+.feature-meter i.blue{background:var(--blue)} .feature-meter i.orange{background:var(--orange)} .feature-meter i.yellow{background:var(--yellow)} .feature-meter i.pink{background:var(--pink)}
+.feature-meter i.has-value{min-width:4px}
+.feature-meter.is-unknown{border-style:dashed;background:repeating-linear-gradient(135deg,transparent 0 5px,var(--line-soft) 5px 6px)}
+.feature-foot{display:flex;align-items:center;justify-content:space-between;gap:4px 10px;flex-wrap:wrap}
+.feature-total{font-size:13px;color:var(--ink)}
+.feature-total b{font-variant-numeric:tabular-nums;font-weight:700}
+.feature-cost{font-size:12.5px;color:var(--ink2);display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+.feature-cost .money{color:var(--ink);font-variant-numeric:tabular-nums;font-weight:700}
+.feature-cost.is-unavailable .why{color:var(--ink2)}
+.side-foot{font-size:12px;line-height:1.7;color:var(--ink2);border-top:1.4px dashed var(--line);padding-top:9px;margin:auto 0 0}
+.feature-list+.side-foot{margin-top:10px}
+
+/* ---------- 小印章 / 数字状态 */
+.state{display:inline-block;font-size:11.5px;line-height:1.6;padding:0 7px;border:1.15px solid var(--ink);border-radius:8px 7px 9px 6px;background:var(--card);color:var(--ink);white-space:nowrap;font-weight:600;vertical-align:1px}
+.state.ok{background:var(--mint-soft)}
+.state.err{background:color-mix(in srgb,var(--red) 20%,var(--card))}
+.state.unknown{background:var(--card);border-style:dashed;color:var(--ink2)}
+.state.est{background:var(--yellow-soft)}
+.state.partial{background:var(--orange-soft)}
+.state.unpriced{background:var(--pink-soft)}
+
+/* ---------- 最近几笔 */
+.recent-card{padding-bottom:15px}
+.recent-table{min-width:930px}
+.recent-table th{white-space:nowrap}
+.when{white-space:nowrap;color:var(--ink2);font-size:12.5px;line-height:1.65}
+.task-cell{min-width:190px;max-width:300px}
+.task-line{display:flex;align-items:center;flex-wrap:wrap;gap:5px 7px}
+.task-label{font-weight:700;overflow-wrap:anywhere;line-height:1.55}
+.model{font-size:12px;color:var(--ink2);line-height:1.55;margin-top:2px;overflow-wrap:anywhere;word-break:break-word}
+.num-cell{white-space:nowrap}
+.num-cell.zero{color:var(--ink2)}
+.num-cell.unknown{color:var(--ink3)}
+.cost-cell{white-space:nowrap}
+.cost-value{display:block;font-weight:700;font-variant-numeric:tabular-nums;color:var(--ink);line-height:1.6}
+.cost-value.is-unknown{color:var(--ink3);font-weight:600}
+.cost-note{display:block;font-size:11.5px;color:var(--ink2);line-height:1.5;margin-top:1px}
+
+/* ---------- 读账便签 */
+.reading-guide{position:relative;background:var(--yellow-soft);border:1.5px solid var(--ink);border-radius:var(--sketch);padding:19px 22px 15px;box-shadow:3px 4px 0 var(--shadow);margin-bottom:16px}
+.guide-title{font-family:var(--hand);font-size:20px;line-height:1.35;margin:0 0 7px;font-weight:700}
+.guide-list{list-style:none;margin:0;padding:0;display:grid;gap:5px}
+.guide-list li{position:relative;padding-left:16px;font-size:13px;line-height:1.78}
+.guide-list li::before{content:"";position:absolute;left:1px;top:.67em;width:6px;height:6px;border-radius:50%;background:var(--orange);border:1px solid var(--ink)}
+.guide-list b{font-weight:700}
+.guide-meta{display:flex;flex-wrap:wrap;gap:4px 15px;border-top:1.35px dashed color-mix(in srgb,var(--ink) 34%,transparent);margin-top:10px;padding-top:8px;font-size:12px;line-height:1.65;color:var(--ink2)}
+.guide-meta span{overflow-wrap:anywhere}
+.guide-meta b{color:var(--ink);font-weight:600}
+footer{text-align:center;font-size:12.5px;line-height:1.8;color:var(--ink2);margin-top:8px}
+
+/* ---------- 窄屏：像手帐翻页，不挤压数字 */
+@container (max-width:980px){
+  .usage-grid{grid-template-columns:minmax(0,1fr)}
+  .feature-list{gap:0}
+  .side-foot{margin-top:11px}
+}
+@container (max-width:840px){
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .welcome-grid{grid-template-columns:minmax(0,1fr)}
+  .guide-tile{display:grid;grid-template-columns:38px minmax(0,1fr);column-gap:4px}
+  .guide-tile .guide-no{grid-row:1 / span 2;padding-top:2px}
+  .guide-tile h3,.guide-tile p{grid-column:2}
+}
+@container (max-width:640px){
+  /* 卡片变窄时保留横向滚动，并补足图内字号，避免刻度缩成细字 */
+  .trend-svg .axis-tick,.trend-svg .axis-date,.trend-svg .bar-value,.trend-svg .bar-zero{font-size:18px}
+  .trend-svg .axis-week,.trend-svg .bar-unknown{font-size:16px}
+}
+@container (max-width:540px){
+  .kpis{grid-template-columns:minmax(0,1fr)}
+  .kpi{padding-top:11px;padding-bottom:10px}
+  h1{font-size:28px}
+  .header-side{align-items:flex-start;width:100%}
+  .tags,.actions{justify-content:flex-start}
+  .card{padding-left:17px;padding-right:17px}
+  .welcome{padding-top:22px}
+  .welcome h2{font-size:24px}
+  .reading-guide{padding-left:17px;padding-right:17px}
+}
+@media (max-width:620px){
+  .page{padding:20px 15px 38px}
+  .brand{gap:11px}
+  .stamp{width:53px;height:53px;font-size:14px}
+  h1{font-size:27px}
+  .welcome-grid{margin-top:13px}
+}
+@media (prefers-reduced-motion:reduce){
+  .btn{transition:none}
+  .btn:active:not([disabled]){transform:none}
+}
+</style>
+</head>
+<body>
+<div class="page" id="page">
+  <header>
+    <div class="brand">
+      <div class="stamp" aria-hidden="true">用量<br>小账本</div>
+      <div>
+        <h1>麦麦的用量账本</h1>
+        <div class="meta" id="meta">正在等小账本连上宿主桥……</div>
+      </div>
+    </div>
+    <div class="header-side">
+      <div class="tags">
+        <span class="tag"><span class="tag-dot" aria-hidden="true"></span>本地估算 · 非供应商账单</span>
+      </div>
+      <div class="actions">
+        <button class="btn ghost" type="button" id="backBtn" data-act="back" hidden>← 回校园手帐</button>
+        <button class="btn primary" type="button" id="refreshBtn" data-act="refresh" disabled>重新查账</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="view">
+    <section class="card welcome" role="status" aria-label="用量账本初始说明">
+      <span class="tape" aria-hidden="true"></span>
+      <span class="welcome-kicker">账本刚翻开，还没开始记数</span>
+      <h2>这一页，记的是麦麦用掉的 Token</h2>
+      <p class="welcome-lead">等连上宿主，这里会翻出模型服务的实际用量。现在还没有读数，不是已经花了 0；第一次用量记下来以后，回来看就能对上每一笔。</p>
+      <div class="welcome-grid">
+        <div class="guide-tile t-a">
+          <span class="guide-no">01 · 用了多少</span>
+          <h3>先看 Token 总量</h3>
+          <p>分开记输入和输出，再列出每天用掉的 Token，看看哪一天用得格外多。</p>
+        </div>
+        <div class="guide-tile t-b">
+          <span class="guide-no">02 · 用在哪里</span>
+          <h3>再翻功能与逐笔</h3>
+          <p>校园叙事、表达润色等任务各用了多少；每一笔的时间、模型、状态和缓存命中都能核对。</p>
+        </div>
+        <div class="guide-tile t-c">
+          <span class="guide-no">03 · 大约多少钱</span>
+          <h3>费用只是本地估算</h3>
+          <p>按本地价目表试算，不是供应商账单。缺价或没返用量时留白为“—”，不会悄悄按 0 元算。</p>
+        </div>
+      </div>
+      <p class="welcome-foot"><b>怎么读这本账：</b>服务明确上报的 0 就写 0；没有上报或字段缺失写“—”。费用估算的价目版本与覆盖范围会一并写在账本里。</p>
+    </section>
+  </div>
+
+  <footer id="foot">只翻自己的用量小账本 · 查询用量不会触发模型调用，也不会推进校园世界</footer>
+</div>
+<script>
+"use strict";
+/* ============================================================ 小工具：未知不变成 0 */
+var ESC = {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"};
+var STATE = {phase:"boot", data:null, error:"", busy:false, metric:"tokens", started:false, waitTimer:0};
+var MAX_RECENT = 30;
+
+function esc(v){ return String(v == null ? "" : v).replace(/[&<>"']/g, function(c){ return ESC[c] || c; }); }
+function isObj(v){ return v !== null && typeof v === "object" && !Array.isArray(v); }
+function byId(id){ return document.getElementById(id); }
+function getBridge(){
+  var b = window.maibot;
+  return (b && typeof b.query === "function") ? b : null;
+}
+function nonnegInt(v){
+  if(typeof v === "number"){
+    return (isFinite(v) && v >= 0 && Math.floor(v) === v && v <= 9007199254740991) ? v : null;
+  }
+  if(typeof v === "string" && /^\d+$/.test(v.trim())){
+    var n = Number(v.trim());
+    return (isFinite(n) && n >= 0 && Math.floor(n) === n && n <= 9007199254740991) ? n : null;
+  }
+  return null;
+}
+function safeText(v, fallback){
+  if(typeof v === "string"){
+    var t = v.trim();
+    if(t) return t;
+  } else if(typeof v === "number" && isFinite(v)){
+    return String(v);
+  }
+  return fallback;
+}
+function groupDigits(text){
+  return String(text).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+function fmtTokens(v){
+  var n = nonnegInt(v);
+  return n === null ? "—" : groupDigits(String(n));
+}
+function fmtRate(cached, input){
+  var c = nonnegInt(cached), i = nonnegInt(input);
+  if(c === null || i === null || i <= 0 || c > i) return "—";
+  if(c === 0) return "0%";
+  if(c === i) return "100%";
+  var p = c / i * 100;
+  if(p > 0 && p < 0.01) return "<0.01%";
+  var text = p.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+  if(text === "100" && c < i) return "<100%";
+  return text + "%";
+}
+
+/* 金额只格式化后端给的定点十进制字符串；缺字段时可用整数微元精确还原。 */
+function yuanText(source){
+  var parts = source.split(".");
+  var whole = parts[0].replace(/^0+(?=\d)/, "");
+  var frac = parts[1] || "";
+  while(frac.length > 2 && frac.charAt(frac.length - 1) === "0") frac = frac.slice(0, -1);
+  while(frac.length < 2) frac += "0";
+  return "¥" + groupDigits(whole) + "." + frac;
+}
+function yuanFromMicros(m){
+  var whole = Math.floor(m / 1000000);
+  var rem = String(m % 1000000);
+  while(rem.length < 6) rem = "0" + rem;
+  while(rem.length > 2 && rem.charAt(rem.length - 1) === "0") rem = rem.slice(0, -1);
+  while(rem.length < 2) rem += "0";
+  return "¥" + groupDigits(String(whole)) + "." + rem;
+}
+function fmtYuan(raw, micros){
+  var value = null;
+  if(typeof raw === "string" && /^\d+(?:\.\d+)?$/.test(raw.trim())) value = raw.trim();
+  else if(typeof raw === "number" && isFinite(raw) && raw >= 0) value = String(raw);
+  if(value !== null) return yuanText(value);
+  if(raw === null || raw === undefined || raw === ""){
+    var m = nonnegInt(micros);
+    if(m !== null) return yuanFromMicros(m);
+  }
+  return "—";
+}
+
+function pad2(n){ return n < 10 ? "0" + n : String(n); }
+function fmtDateTime(v){
+  if(typeof v !== "string" || !v.trim()) return "—";
+  var d = new Date(v);
+  if(isNaN(d.getTime())) return "—";
+  return pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+}
+function dateParts(v){
+  if(typeof v !== "string") return null;
+  var m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(!m) return null;
+  var y = Number(m[1]), mo = Number(m[2]), day = Number(m[3]);
+  var d = new Date(Date.UTC(y, mo - 1, day));
+  if(d.getUTCFullYear() !== y || d.getUTCMonth() !== mo - 1 || d.getUTCDate() !== day) return null;
+  return {raw:v, monthDay:m[2] + "-" + m[3], weekday:"周" + ["日","一","二","三","四","五","六"][d.getUTCDay()]};
+}
+
+/* 费用状态来自账本：缺价和未知不是 ¥0.00；可用的估算零元照常显示。 */
+function costBlocked(state){
+  var s = String(state || "").toLowerCase();
+  return /unpric|no.?price|not.?pric|miss.*pric|without.?pric|缺价|未定价|无价/.test(s) ||
+    /unknown|missing|unavailable|none|not.?return|no.?usage|usage.?missing|未上报|未知/.test(s);
+}
+function costReason(state){
+  var s = String(state || "").toLowerCase();
+  if(/unpric|price|pric|缺价|未定价|无价/.test(s)) return "缺价";
+  if(/unknown|missing|usage|returned|unavailable|none|未知|未上报/.test(s)) return "用量未知";
+  return "暂无估算";
+}
+function costInfo(row){
+  var state = (typeof row.cost_state === "string") ? row.cost_state.trim().toLowerCase() : "";
+  var amount = fmtYuan(row.estimated_cost_yuan, row.cost_micros);
+  if(costBlocked(state) || amount === "—"){
+    return {available:false, text:"—", partial:false, reason:costReason(state)};
+  }
+  var partial = /partial|incomplete|some|mixed|部分/.test(state);
+  return {available:true, text:amount, partial:partial, reason:""};
+}
+function summaryCost(s){
+  var calls = nonnegInt(s.calls);
+  if(calls === null) calls = 0;
+  var knownCost = nonnegInt(s.known_cost_calls);
+  var unpriced = nonnegInt(s.unpriced_calls);
+  var amount = fmtYuan(s.estimated_cost_yuan, s.cost_micros);
+  if(knownCost === null || knownCost <= 0 || amount === "—"){
+    return {available:false, text:"—", partial:false, knownCost:knownCost, unpriced:unpriced,
+      reason: (unpriced !== null && unpriced > 0) ? "缺价" : "暂无已计价调用"};
+  }
+  var partial = (unpriced !== null && unpriced > 0) || knownCost < calls || unpriced === null;
+  return {available:true, text:amount, partial:partial, knownCost:knownCost, unpriced:unpriced, reason:""};
+}
+function coverageInfo(s){
+  var calls = nonnegInt(s.calls), known = nonnegInt(s.known_calls);
+  return {calls:calls, known:known,
+    complete: calls !== null && known !== null && known >= calls,
+    allUnknown: calls !== null && calls > 0 && (known === null || known === 0)};
+}
+function costFullyCovered(s, cost){
+  var cov = coverageInfo(s);
+  var unpriced = nonnegInt(s.unpriced_calls);
+  return !!(cost.available && !cost.partial && cov.complete && unpriced === 0 && cost.knownCost === cov.calls);
+}
+function rowUsageBlocked(row){
+  var st = (typeof row.cost_state === "string") ? row.cost_state.trim().toLowerCase() : "";
+  return /unknown.?usage|usage.?unknown|usage.?missing|missing.?usage|no.?usage|not.?returned|用量未知|未返回用量/.test(st);
+}
+function rowTokenValue(row, cov){
+  var n = nonnegInt(row.total_tokens);
+  if(n === null || cov.allUnknown || rowUsageBlocked(row)) return null;
+  return n;
+}
+function featureLabel(row){
+  return safeText(row.label, "") || safeText(row.feature, "") || "未命名功能";
+}
+function statusInfo(raw){
+  var s = (typeof raw === "string") ? raw.trim().toLowerCase() : "";
+  if(s === "ok" || s === "success" || s === "succeeded" || s === "成功") return {label:"成功", cls:"ok"};
+  if(s === "error" || s === "failed" || s === "failure" || s === "fail" || s === "timeout" || s === "失败" || s === "超时") return {label:"失败", cls:"err"};
+  return {label:"未知", cls:"unknown"};
+}
+
+/* ============================================================ 四格摘要 */
+function kpiTokens(s, cov){
+  var totalKnown = cov.known !== null && cov.known > 0;
+  var shown = totalKnown ? fmtTokens(s.total_tokens) : "—";
+  var label = cov.complete ? "总 Token" : "已记录 Token";
+  var sub;
+  if(totalKnown) sub = "输入 " + fmtTokens(s.input_tokens) + " · 输出 " + fmtTokens(s.output_tokens);
+  else if(cov.calls > 0) sub = "模型服务暂未带回可用用量";
+  else sub = "还没有调用记录";
+  return '<article class="kpi kpi-total" data-kpi="tokens"><div class="kpi-head"><span class="kpi-label">' + label +
+    '</span><span class="kpi-no">01 · 用量</span></div><div class="kpi-value">' + shown +
+    '</div><div class="kpi-sub">' + sub + '</div></article>';
+}
+function kpiCalls(s, cov){
+  return '<article class="kpi kpi-calls" data-kpi="calls"><div class="kpi-head"><span class="kpi-label">调用次数</span><span class="kpi-no">02 · 笔数</span></div>' +
+    '<div class="kpi-value">' + fmtTokens(s.calls) + '</div><div class="kpi-sub">成功 <b>' + fmtTokens(s.ok_calls) +
+    '</b> · 失败 <b>' + fmtTokens(s.error_calls) + '</b></div></article>';
+}
+function kpiCache(s, cov){
+  var knownCache = nonnegInt(s.known_cache_calls);
+  var cached = nonnegInt(s.cached_tokens);
+  var input = nonnegInt(s.input_tokens);
+  var shown = "—", sub = "模型服务未上报缓存明细";
+  if(cov.known !== null && cov.known > 0 && knownCache !== null && knownCache > 0 && cached !== null){
+    if(knownCache >= cov.known){
+      if(input === null || input <= 0){
+        shown = "—";
+        sub = "命中 " + fmtTokens(cached) + " / 输入 " + fmtTokens(input) + " · 无输入量，不计算命中率";
+      } else if(cached > input){
+        shown = "—";
+        sub = "命中 " + fmtTokens(cached) + " 超过输入 " + fmtTokens(input) + " · 未计算";
+      } else {
+        shown = fmtRate(cached, input);
+        sub = "命中 " + fmtTokens(cached) + " / 输入 " + fmtTokens(input);
+      }
+    } else {
+      shown = fmtTokens(cached);
+      sub = "命中 <b>" + fmtTokens(cached) + "</b> · 缓存已上报 " + fmtTokens(knownCache) + " / " + fmtTokens(cov.known) + " 次，命中率 —";
+    }
+  } else if(cov.calls > 0 && cov.known === 0){
+    sub = "模型服务暂未带回可用用量";
+  }
+  return '<article class="kpi kpi-cache" data-kpi="cache"><div class="kpi-head"><span class="kpi-label">缓存命中</span><span class="kpi-no">03 · 节省</span></div>' +
+    '<div class="kpi-value">' + shown + '</div><div class="kpi-sub">' + sub + '</div></article>';
+}
+function kpiCost(s, cost){
+  var sub;
+  if(!cost.available){
+    var why = (cost.unpriced !== null && cost.unpriced > 0)
+      ? fmtTokens(cost.unpriced) + " 次缺价未计，不按 0 元算"
+      : "用量或价格还没记全，暂不估算";
+    sub = "本地估算不可用 · " + why;
+  } else if(cost.partial){
+    var tail = (cost.unpriced !== null && cost.unpriced > 0) ? fmtTokens(cost.unpriced) + " 次缺价未计" : "尚有调用未覆盖";
+    sub = "部分计价 · 仅含 <b>" + fmtTokens(cost.knownCost) + "</b> 次已计价，另有 " + tail + " · 非账单";
+  } else {
+    sub = "本地估算 · 非供应商账单";
+  }
+  return '<article class="kpi kpi-cost" data-kpi="cost"><div class="kpi-head"><span class="kpi-label">费用估算</span><span class="kpi-no">04 · 估算</span></div>' +
+    '<div class="kpi-value">' + esc(cost.text) + '</div><div class="kpi-sub">' + sub + '</div></article>';
+}
+function coverageNotice(s, cov){
+  if(!(cov.calls > 0)) return "";
+  if(cov.allUnknown){
+    return '<div class="ledger-alert" role="status"><span class="alert-tag" aria-hidden="true">注</span><p>这段时间有 <b>' + fmtTokens(cov.calls) +
+      '</b> 次调用，可模型服务还没带回可用的 Token 用量。账本把未知记作“—”，不会当成 0；费用也暂不能估算。</p></div>';
+  }
+  if(cov.known < cov.calls){
+    return '<div class="ledger-alert warm" role="status"><span class="alert-tag" aria-hidden="true">补</span><p>用量已上报 <b>' + fmtTokens(cov.known) +
+      ' / ' + fmtTokens(cov.calls) + '</b> 次。下面的合计、图表与功能账只汇总已上报的部分；其余标成“—”，不按 0 计。</p></div>';
+  }
+  return "";
+}
+/* ============================================================ 每日走势：SVG 原生绘制，不拉外部图表库 */
+function round2(n){ return Math.round(n * 100) / 100; }
+function niceStep(raw){
+  if(!(raw > 0) || !isFinite(raw)) return 1;
+  var exp = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10));
+  var f = raw / exp;
+  var mult = f <= 1 ? 1 : (f <= 2 ? 2 : (f <= 5 ? 5 : 10));
+  return mult * exp;
+}
+function compactOne(n){ return String(Math.round(n * 10) / 10); }
+function fmtAxisTick(v, kind){
+  if(kind === "cost") return fmtYuan(null, v);
+  if(v >= 100000000) return compactOne(v / 100000000) + "亿";
+  if(v >= 10000) return compactOne(v / 10000) + "万";
+  return groupDigits(String(v));
+}
+function dayRows(data){
+  var raw = Array.isArray(data.by_day) ? data.by_day : [];
+  var rows = [];
+  for(var i = 0; i < raw.length; i++) if(isObj(raw[i]) && dateParts(raw[i].date)) rows.push(raw[i]);
+  rows.sort(function(a, b){ return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+  return rows;
+}
+function svgTrend(rows, kind, cov){
+  var values = [];
+  var maxV = 0, anyUnknown = false, i;
+  for(i = 0; i < rows.length; i++){
+    var val = kind === "cost" ? nonnegInt(rows[i].cost_micros) : rowTokenValue(rows[i], cov);
+    values.push(val);
+    if(val === null) anyUnknown = true;
+    else if(val > maxV) maxV = val;
+  }
+  var baseForScale = maxV > 0 ? (maxV < 4 ? 4 : maxV) : 4;
+  var step = niceStep(baseForScale / 4);
+  var yMax = step * 4;
+  var H = 284, top = 24, bottom = 48;
+  var left = kind === "cost" ? 88 : 66, right = 20;
+  var W = Math.max(620, left + right + rows.length * 60);
+  var plotW = W - left - right, plotH = H - top - bottom;
+  var baseY = top + plotH, slot = plotW / rows.length;
+  var bw = Math.min(36, Math.max(12, slot * .42));
+  var showValues = rows.length <= 8;
+  var maxText = kind === "cost" ? fmtYuan(null, maxV) : fmtTokens(maxV);
+  var metricLabel = kind === "cost" ? "每日估算费用" : "每日 Token 用量";
+  var style = W > 620 ? ' style="min-width:' + W + 'px"' : "";
+  var s = '<svg class="trend-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' +
+    metricLabel + '柱状图，共 ' + rows.length + ' 天，已上报最高 ' + esc(maxText) + '"' + style + '>';
+  for(i = 0; i <= 4; i++){
+    var tick = i * step;
+    var ty = round2(baseY - (tick / yMax) * plotH);
+    s += '<line class="' + (i === 0 ? 'axis-base' : 'grid-line') + '" x1="' + left + '" y1="' + ty + '" x2="' + (W - right) + '" y2="' + ty + '"></line>';
+    s += '<text class="axis-tick" x="' + (left - 10) + '" y="' + (ty + 4) + '" text-anchor="end">' + esc(fmtAxisTick(tick, kind)) + '</text>';
+  }
+  for(i = 0; i < rows.length; i++){
+    var row = rows[i], dp = dateParts(row.date), valNow = values[i];
+    var cx = round2(left + slot * i + slot / 2);
+    var tx = round2(cx - bw / 2);
+    var tv = rowTokenValue(row, cov);
+    var cv = nonnegInt(row.cost_micros);
+    var tip = dp.raw + " " + dp.weekday + "：" + (tv === null ? "Token 未上报" : fmtTokens(tv) + " Token");
+    if(kind === "cost") tip += " · 估算 " + (cv === null ? "费用未上报" : fmtYuan(null, cv));
+    s += '<g class="trend-day"><title>' + esc(tip) + '</title>';
+    if(valNow === null){
+      s += '<line class="unknown-guide" x1="' + cx + '" y1="' + (baseY - 1) + '" x2="' + cx + '" y2="' + (baseY - 35) + '"></line>';
+      s += '<text class="bar-unknown" x="' + cx + '" y="' + (baseY - 8) + '" text-anchor="middle">—</text>';
+    } else if(valNow <= 0){
+      if(showValues) s += '<text class="bar-zero" x="' + cx + '" y="' + (baseY - 8) + '" text-anchor="middle">' + esc(kind === "cost" ? "¥0.00" : "0") + '</text>';
+    } else {
+      var rawH = (valNow / yMax) * plotH;
+      var barH = round2(Math.max(rawH, 2));
+      var yNow = round2(baseY - barH);
+      var latest = i === rows.length - 1 ? " is-latest" : "";
+      s += '<rect class="usage-bar' + latest + '" x="' + tx + '" y="' + yNow + '" width="' + round2(bw) + '" height="' + barH + '" rx="3"></rect>';
+      if(showValues){
+        var lab = kind === "cost" ? fmtYuan(null, valNow) : fmtTokens(valNow);
+        s += '<text class="bar-value" x="' + cx + '" y="' + round2(yNow - 7) + '" text-anchor="middle">' + esc(lab) + '</text>';
+      }
+    }
+    s += '<text class="axis-date" x="' + cx + '" y="' + (H - 28) + '" text-anchor="middle">' + dp.monthDay + '</text>';
+    s += '<text class="axis-week" x="' + cx + '" y="' + (H - 12) + '" text-anchor="middle">' + dp.weekday + '</text></g>';
+  }
+  s += '</svg>';
+  return s;
+}
+function dayBook(rows, cov, costComplete){
+  var html = '<details class="day-book"><summary>每日数字对照</summary><div class="table-wrap"><table class="tbl day-tbl"><thead><tr>' +
+    '<th scope="col">日期</th><th scope="col">总 Token</th><th scope="col">估算费用</th></tr></thead><tbody>';
+  for(var i = 0; i < rows.length; i++){
+    var row = rows[i], dp = dateParts(row.date);
+    var tv = rowTokenValue(row, cov);
+    var cv = nonnegInt(row.cost_micros);
+    var costText = (costComplete && cv !== null) ? fmtYuan(null, cv) : "—";
+    html += '<tr><td title="' + dp.raw + '">' + dp.monthDay + ' ' + dp.weekday + '</td><td>' + fmtTokens(tv) + '</td><td>' + costText + '</td></tr>';
+  }
+  return html + '</tbody></table></div></details>';
+}
+function trendCard(data, s, cov, cost){
+  var costComplete = costFullyCovered(s, cost);
+  var rows = dayRows(data);
+  var metric = (STATE.metric === "cost" && costComplete) ? "cost" : "tokens";
+  var tools = "";
+  if(costComplete && rows.length){
+    tools = '<div class="metric-switch" role="group" aria-label="图表指标">' +
+      '<button type="button" class="switch-btn' + (metric === "tokens" ? " is-on" : "") + '" data-act="metric" data-metric="tokens" aria-pressed="' + (metric === "tokens") + '">Token 用量</button>' +
+      '<button type="button" class="switch-btn' + (metric === "cost" ? " is-on" : "") + '" data-act="metric" data-metric="cost" aria-pressed="' + (metric === "cost") + '">估算费用</button></div>';
+  }
+  var sub = metric === "cost" ? "按日看本地估算费用；仅覆盖完整时画出" : "把每一天的 Token 翻出来对一对";
+  var inner = "", hasUnknown = false, maxKnown = 0, anyKnown = false;
+  if(!rows.length){
+    inner = '<div class="chart-empty"><b>还没有按天的记录</b>' +
+      (cov.calls > 0 ? "模型服务没有带回按日用量，暂时画不出走势。" : "有了第一次用量，这里会慢慢画出每天的柱子。") + '</div>';
+  } else {
+    for(var i = 0; i < rows.length; i++){
+      var v = metric === "cost" ? nonnegInt(rows[i].cost_micros) : rowTokenValue(rows[i], cov);
+      if(v === null) hasUnknown = true;
+      else { anyKnown = true; if(v > maxKnown) maxKnown = v; }
+    }
+    if(!anyKnown){
+      hasUnknown = true;
+      inner = '<div class="chart-empty"><b>这几天的用量还没有上报</b>缺数据就留白，不把未知画成 0；下方逐日数字里同样写“—”。</div>';
+    } else {
+      inner = '<div class="chart-wrap">' + svgTrend(rows, metric, cov) + '</div>';
+      if(metric === "cost"){
+        inner += '<div class="chart-caption"><span class="legend-pill"><span class="swatch"></span>每日估算</span><span class="legend-pill"><span class="swatch yellow"></span>最新一天</span><span>币种 ' + esc(safeText(s.currency, "CNY")) + '；本地估算，非供应商账单。</span></div>';
+      } else {
+        inner += '<div class="chart-caption"><span class="legend-pill"><span class="swatch"></span>已上报 Token</span><span class="legend-pill"><span class="swatch yellow"></span>最新一天</span>' +
+          (hasUnknown ? '<span class="legend-pill"><span class="swatch dash"></span>— 表示未上报</span>' : '') +
+          (cov.complete ? '' : '<span>覆盖不完整，柱子只汇总已上报部分，空着的地方不代表 0。</span>') + '</div>';
+      }
+      if(maxKnown === 0){
+        inner += '<div class="chart-quiet"><span>' + (metric === "cost" ? "已上报的估算费用都是 ¥0.00。" : "已上报的 Token 用量都是 0。") + '</span>' +
+          (hasUnknown ? '<span>还有日期没有上报，仍记作“—”。</span>' : '') + '</div>';
+      }
+    }
+    inner += dayBook(rows, cov, costComplete);
+  }
+  return '<section class="card alt trend-card" aria-labelledby="trendTitle"><span class="tape t-blue" aria-hidden="true"></span>' +
+    '<div class="card-head"><div><h2 class="card-title" id="trendTitle"><span class="section-mark blue" aria-hidden="true"></span>每日用量走势</h2>' +
+    '<div class="card-sub">' + sub + '</div></div>' + tools + '</div>' + inner + '</section>';
+}
+
+/* ============================================================ 功能分组和逐笔明细 */
+function featureCard(data, s, cov){
+  var raw = Array.isArray(data.by_feature) ? data.by_feature : [];
+  var entries = [];
+  for(var i = 0; i < raw.length; i++){
+    if(!isObj(raw[i])) continue;
+    entries.push({row:raw[i], index:i, val:rowTokenValue(raw[i], cov)});
+  }
+  entries.sort(function(a, b){
+    if(a.val === null && b.val === null) return a.index - b.index;
+    if(a.val === null) return 1;
+    if(b.val === null) return -1;
+    return b.val - a.val || a.index - b.index;
+  });
+  var maxVal = 0;
+  for(i = 0; i < entries.length; i++) if(entries[i].val !== null && entries[i].val > maxVal) maxVal = entries[i].val;
+  var tones = ["mint", "blue", "orange", "yellow", "pink"];
+  var body = "";
+  if(!entries.length){
+    body = '<div class="empty">这次没有按功能的汇总。等账本记下新的模型调用，再来这里对一对。</div>';
+  } else {
+    body = '<div class="feature-list">';
+    for(i = 0; i < entries.length; i++){
+      var entry = entries[i], row = entry.row, val = entry.val, tone = tones[i % tones.length];
+      var toneCls = tone === "mint" ? "" : tone;
+      var ci = costInfo(row);
+      var meter;
+      if(val === null){
+        meter = '<div class="feature-meter is-unknown" aria-hidden="true"></div>';
+      } else {
+        var pct = maxVal > 0 ? round2(Math.min(100, val / maxVal * 100)) : 0;
+        meter = '<div class="feature-meter" aria-hidden="true"><i class="' + toneCls + (val > 0 ? " has-value" : "") + '" style="width:' + pct + '%"></i></div>';
+      }
+      var costPart;
+      if(ci.available){
+        costPart = '<span class="feature-cost"><span class="state ' + (ci.partial ? "partial" : "est") + '">' + (ci.partial ? "部分计价" : "本地估算") +
+          '</span><span class="money">' + esc(ci.text) + '</span></span>';
+      } else {
+        costPart = '<span class="feature-cost is-unavailable">费用 —<span class="why">· ' + esc(ci.reason) + '</span></span>';
+      }
+      var callText = nonnegInt(row.calls) === null ? "— 次" : fmtTokens(row.calls) + " 次";
+      body += '<div class="feature-row"><div class="feature-head"><div class="feature-name"><span class="feature-dot ' + toneCls + '" aria-hidden="true"></span>' +
+        esc(featureLabel(row)) + '</div><span class="feature-calls">' + callText + '</span></div>' + meter +
+        '<div class="feature-foot"><span class="feature-total">Token <b>' + fmtTokens(val) + '</b></span>' + costPart + '</div></div>';
+    }
+    body += '</div><p class="side-foot">按账本里的功能分组展示，不补造未记录的分类。金额为本地估算；部分计价、缺价或未知都会单独标明。</p>';
+  }
+  return '<section class="card alt feature-card" aria-labelledby="featureTitle"><span class="tape t-mint" aria-hidden="true"></span>' +
+    '<div class="card-head"><div><h2 class="card-title" id="featureTitle"><span class="section-mark" aria-hidden="true"></span>哪项功能用了多少</h2>' +
+    '<div class="card-sub">横条只比较已上报的 Token；未上报的写“—”，不画成 0。</div></div></div>' + body + '</section>';
+}
+function usageNumber(row, field, cov){
+  var n = nonnegInt(row[field]);
+  if(n === null || cov.allUnknown || rowUsageBlocked(row)) return null;
+  return n;
+}
+function tokenCell(v){
+  var t = fmtTokens(v);
+  var cls = t === "—" ? "num-cell unknown" : (t === "0" ? "num-cell zero" : "num-cell");
+  return '<td class="' + cls + '">' + t + '</td>';
+}
+function recentCard(data, s, cov){
+  var raw = Array.isArray(data.recent) ? data.recent : [];
+  var rows = [];
+  for(var i = 0; i < raw.length; i++) if(isObj(raw[i])) rows.push(raw[i]);
+  var count = rows.length, shown = rows.slice(0, MAX_RECENT);
+  var sub = count ? "逐笔核对；先展开最近 " + shown.length + " 笔" + (count > shown.length ? "（共 " + count + " 笔）" : "") : "逐笔核对时间、功能、模型与费用";
+  var body;
+  if(!shown.length){
+    body = '<div class="empty">' + (cov.calls > 0 ? "这次没拿到逐笔明细，摘要和按日趋势仍在上方；可以稍后重新查账。" : "还没有逐笔明细。") + '</div>';
+  } else {
+    body = '<div class="table-wrap"><table class="tbl recent-table"><thead><tr>' +
+      '<th scope="col">时间</th><th scope="col">功能 / 模型</th><th scope="col">输入 Token</th><th scope="col">输出 Token</th><th scope="col">缓存命中</th><th scope="col">总 Token</th><th scope="col">费用估算</th>' +
+      '</tr></thead><tbody>';
+    for(i = 0; i < shown.length; i++){
+      var row = shown[i], st = statusInfo(row.status), ci = costInfo(row);
+      var when = fmtDateTime(row.at), model = safeText(row.model, "—");
+      var costHtml;
+      if(ci.available){
+        costHtml = '<td class="cost-cell"><span class="cost-value">' + esc(ci.text) + '</span><span class="cost-note">' + (ci.partial ? "部分计价" : "本地估算") + '</span></td>';
+      } else {
+        costHtml = '<td class="cost-cell"><span class="cost-value is-unknown">—</span><span class="cost-note">' + esc(ci.reason) + '</span></td>';
+      }
+      body += '<tr><td class="when">' + esc(when) + '</td><td class="task-cell"><div class="task-line"><span class="task-label">' + esc(featureLabel(row)) +
+        '</span><span class="state ' + st.cls + '">' + st.label + '</span></div><div class="model">模型：' + esc(model) + '</div></td>' +
+        tokenCell(usageNumber(row, "prompt_tokens", cov)) + tokenCell(usageNumber(row, "completion_tokens", cov)) + tokenCell(usageNumber(row, "cache_hit_tokens", cov)) +
+        tokenCell(rowTokenValue(row, cov)) + costHtml + '</tr>';
+    }
+    body += '</tbody></table></div><p class="table-note">逐笔费用为本地估算；“—”表示这一次未上报用量或价格，不表示免费。' + (count > shown.length ? "只展开最近 " + MAX_RECENT + " 笔。" : "") + '</p>';
+  }
+  return '<section class="card alt recent-card" aria-labelledby="recentTitle"><span class="tape t-orange" aria-hidden="true"></span>' +
+    '<div class="card-head"><div><h2 class="card-title" id="recentTitle"><span class="section-mark orange" aria-hidden="true"></span>最近几笔</h2>' +
+    '<div class="card-sub">' + sub + '</div></div></div>' + body + '</section>';
+}
+function guideCard(s){
+  var version = safeText(s.pricing_version, "未注明");
+  var currency = safeText(s.currency, "CNY");
+  return '<section class="reading-guide" aria-labelledby="guideTitle"><span class="tape t-blue" aria-hidden="true"></span>' +
+    '<h2 class="guide-title" id="guideTitle">这本账怎么读</h2><ul class="guide-list">' +
+    '<li><b>用量只认上报值。</b>输入、输出和总量取自模型服务返回值；明确上报的 0 照常写 0，缺失、非数字或还没返用量时写“—”，不当成 0。</li>' +
+    '<li><b>缓存不重复进总量。</b>缓存命中 Token 是已上报输入的一部分，只用来计算命中率，不再加到总 Token 上。部分调用上报缓存时只列已知命中量，命中率写“—”；输入为 0 或小于命中量时不算命中率。</li>' +
+    '<li><b>费用是本地试算。</b>按计价版本试算，不是供应商账单，也不代表实际扣款。只有用量和价格都有的调用才计价；缺价或用量未知显示“—”，不按 0 元处理。部分计价只代表已知的已计价金额，不能当作总费用。</li>' +
+    '</ul><div class="guide-meta"><span>计价版本：<b>' + esc(version) + '</b></span><span>币种：<b>' + esc(currency) + '</b></span><span>只读账本 · 不推进校园模拟</span></div></section>';
+}
+
+/* ============================================================ 页面状态：空、加载、出错与刷新 */
+function staleWarning(){
+  return '<div class="refresh-warning" role="alert"><span class="stamp-mini" aria-hidden="true">旧</span><p><b>刷新没成功：</b>' +
+    esc(STATE.error) + '。下面仍是上一次翻到的账本，数字没有变；可以稍后再查一次。</p></div>';
+}
+function renderLoading(){
+  return '<section class="card alt loading-card" role="status" aria-live="polite" aria-busy="true"><span class="tape t-blue" aria-hidden="true"></span>' +
+    '<h2 class="loading-title">正在翻开用量小账本……</h2><p class="loading-copy">正在向宿主读取本地记下的用量，不会触发新的模型调用。</p>' +
+    '<div class="loading-sheet" aria-hidden="true"><i></i><i></i><i></i></div></section>';
+}
+function renderError(){
+  return '<section class="card alt error-card" role="alert"><span class="tape t-pink" aria-hidden="true"></span>' +
+    '<div class="error-kicker">这一页暂时空着</div><h2>这次没翻到用量</h2><div class="error-reason">' + esc(STATE.error) + '</div>' +
+    '<p class="error-help">可以确认麦麦生活插件已经加载，或稍后重新查账。重新查账只读取用量记录，不会触动模型调用，也不会改写任何账本。</p>' +
+    '<button type="button" class="btn primary" data-act="refresh">再查一次</button></section>';
+}
+function renderEmpty(){
+  return '<section class="card welcome" role="status" aria-label="用量账本还是空白"><span class="tape" aria-hidden="true"></span>' +
+    '<span class="welcome-kicker">账本还是没有记下调用</span><h2>还没有用到模型，账本先空着</h2>' +
+    '<p class="welcome-lead">这本账只记已经发生、并且由服务返回的用量。现在没有调用记录，所以 Token、缓存和费用都还没有数——不是已经花了 0。等第一次调用记下来，再点上面的“重新查账”就能看到。</p>' +
+    '<div class="welcome-grid"><div class="guide-tile t-a"><span class="guide-no">等一等 · 用量</span><h3>先从一条小记开始</h3><p>每次实际调用后，如果服务带回 Token 用量，这里会按日、按功能汇总。</p></div>' +
+    '<div class="guide-tile t-b"><span class="guide-no">翻一翻 · 明细</span><h3>每笔都能对上</h3><p>输入、输出、缓存命中、模型与状态都会逐笔留下；服务没带回来的字段记作“—”。</p></div>' +
+    '<div class="guide-tile t-c"><span class="guide-no">算一算 · 估算</span><h3>费用不凭空填零</h3><p>有可用用量和价格才做本地试算。它不是供应商账单；缺价不会按 0 元算。</p></div></div>' +
+    '<p class="welcome-foot">现在可以去校园里做点小事。回来时，这本小账会记下麦麦用掉的每一分算力。</p></section>';
+}
+function renderReady(data){
+  var s = isObj(data.summary) ? data.summary : {};
+  var cov = coverageInfo(s), cost = summaryCost(s);
+  var html = '';
+  if(STATE.error) html += staleWarning();
+  html += coverageNotice(s, cov);
+  html += '<section class="kpis" aria-label="用量摘要">' + kpiTokens(s, cov) + kpiCalls(s, cov) + kpiCache(s, cov) + kpiCost(s, cost) + '</section>';
+  html += '<div class="usage-grid">' + trendCard(data, s, cov, cost) + featureCard(data, s, cov) + '</div>';
+  html += recentCard(data, s, cov) + guideCard(s);
+  return html;
+}
+function render(){
+  var view = byId("view");
+  if(!view) return;
+  if(STATE.phase === "boot"){ syncChrome(); return; }
+  var html;
+  if(STATE.phase === "loading") html = renderLoading();
+  else if(STATE.phase === "error") html = renderError();
+  else if(STATE.phase === "empty") html = (STATE.error ? staleWarning() : "") + renderEmpty();
+  else if(STATE.data) html = renderReady(STATE.data);
+  else html = renderEmpty();
+  view.innerHTML = html;
+  syncChrome();
+}
+function syncChrome(){
+  var b = getBridge(), btn = byId("refreshBtn"), back = byId("backBtn"), meta = byId("meta");
+  if(btn){
+    btn.disabled = STATE.busy || !b;
+    btn.textContent = STATE.busy ? "正在查账…" : "重新查账";
+    if(typeof btn.setAttribute === "function") btn.setAttribute("aria-busy", STATE.busy ? "true" : "false");
+  }
+  if(back) back.hidden = !(window.maibot && typeof window.maibot.navigate === "function");
+  if(!meta) return;
+  var text;
+  if(STATE.phase === "boot") text = "正在等小账本连上宿主桥……";
+  else if(STATE.phase === "loading") text = "正在翻开用量小账本……";
+  else if(STATE.phase === "error") text = "这次没翻到用量 · 可以稍后再查";
+  else {
+    var pieces = [], at = STATE.data ? fmtDateTime(STATE.data.generated_at) : "—";
+    if(at !== "—") pieces.push("更新于 " + at);
+    var calls = STATE.data && isObj(STATE.data.summary) ? nonnegInt(STATE.data.summary.calls) : null;
+    if(calls !== null) pieces.push("共 " + fmtTokens(calls) + " 次调用");
+    if(!pieces.length) pieces.push("本地用量小账本");
+    if(STATE.error) pieces.push("当前显示上次结果");
+    text = pieces.join(" · ");
+  }
+  meta.textContent = text;
+}
+
+/* ============================================================ 只读查询：不推进、不轮询、不改写 */
+function errorTextFrom(err){
+  if(typeof err === "string" && err.trim()) return err.trim();
+  if(err && typeof err.message === "string" && err.message.trim()) return err.message.trim();
+  if(err && typeof err.error === "string" && err.error.trim()) return err.error.trim();
+  return "查询没有成功";
+}
+function resultError(d){
+  if(!isObj(d)) return "账本内容不完整";
+  if(d.error !== undefined && d.error !== null && d.error !== "") return errorTextFrom(d.error);
+  if(d.ok === false || d.success === false) return errorTextFrom(d.message);
+  if(!isObj(d.summary) || nonnegInt(d.summary.calls) === null) return "账本内容不完整（缺少调用摘要）";
+  return "";
+}
+function finishFailure(message){
+  STATE.busy = false;
+  STATE.error = message || "查询没有成功";
+  if(STATE.data){
+    var d = STATE.data;
+    STATE.phase = (isObj(d.summary) && nonnegInt(d.summary.calls) === 0) ? "empty" : "ready";
+  } else {
+    STATE.phase = "error";
+  }
+  render();
+}
+function loadUsage(){
+  if(STATE.busy) return;
+  if(!getBridge()){
+    if(!STATE.data) finishFailure("还没连上宿主查询桥，请重新打开用量页再试。");
+    return;
+  }
+  STATE.busy = true;
+  STATE.requestNo = (STATE.requestNo || 0) + 1;
+  var seq = STATE.requestNo;
+  if(!STATE.data){
+    STATE.phase = "loading";
+    STATE.error = "";
+    render();
+  } else {
+    syncChrome();
+  }
+  var pending;
+  try {
+    pending = window.maibot.query("usage", {});
+  } catch(err){
+    if(seq === STATE.requestNo) finishFailure(errorTextFrom(err));
+    return;
+  }
+  Promise.resolve(pending).then(function(d){
+    if(seq !== STATE.requestNo) return;
+    STATE.busy = false;
+    var problem = resultError(d);
+    if(problem){ finishFailure(problem); return; }
+    STATE.data = d;
+    STATE.error = "";
+    STATE.phase = nonnegInt(d.summary.calls) === 0 ? "empty" : "ready";
+    var cost = summaryCost(d.summary);
+    if(STATE.metric === "cost" && !costFullyCovered(d.summary, cost)) STATE.metric = "tokens";
+    render();
+  }, function(err){
+    if(seq !== STATE.requestNo) return;
+    finishFailure(errorTextFrom(err));
+  });
+}
+function handleAct(act, target){
+  if(act === "refresh"){ loadUsage(); return true; }
+  if(act === "back"){
+    if(window.maibot && typeof window.maibot.navigate === "function") window.maibot.navigate("overview");
+    return true;
+  }
+  if(act === "metric"){
+    var kind = (target && typeof target.getAttribute === "function") ? target.getAttribute("data-metric") : "";
+    if(kind === "cost"){
+      if(!STATE.data || !costFullyCovered(STATE.data.summary, summaryCost(STATE.data.summary))) kind = "tokens";
+    }
+    if(kind === "cost" || kind === "tokens"){
+      if(kind !== STATE.metric){ STATE.metric = kind; render(); }
+      return true;
+    }
+  }
+  return false;
+}
+function onDocumentClick(ev){
+  var target = ev && ev.target, guard = 0;
+  while(target && target !== document && guard < 12){
+    if(typeof target.getAttribute === "function"){
+      var act = target.getAttribute("data-act");
+      if(act){ handleAct(act, target); return; }
+    }
+    target = target.parentNode;
+    guard++;
+  }
+}
+function startUsage(){
+  if(STATE.started) return;
+  STATE.started = true;
+  document.addEventListener("click", onDocumentClick);
+  syncChrome();
+  if(getBridge()){ loadUsage(); return; }
+  var tries = 0;
+  STATE.waitTimer = setInterval(function(){
+    tries++;
+    if(getBridge()){
+      clearInterval(STATE.waitTimer);
+      STATE.waitTimer = 0;
+      loadUsage();
+    } else if(tries >= 60){
+      clearInterval(STATE.waitTimer);
+      STATE.waitTimer = 0;
+      if(STATE.phase === "boot"){
+        STATE.error = "还没等到宿主查询桥。请重新打开用量页再试。";
+        STATE.phase = "error";
+        render();
+      }
+    }
+  }, 100);
+  window.addEventListener("maibot:ready", function(){
+    if(STATE.phase === "boot" && getBridge()){
+      if(STATE.waitTimer){ clearInterval(STATE.waitTimer); STATE.waitTimer = 0; }
+      loadUsage();
+    }
+  });
+}
+startUsage();
+
+
+</script>
+</body>
+</html>

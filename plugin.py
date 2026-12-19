@@ -16,10 +16,12 @@ import asyncio
 import inspect
 import logging
 import random
+import time
 from contextlib import suppress
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from maibot_sdk import HookHandler, MaiBotPlugin
 from maibot_sdk.types import ErrorPolicy, HookMode, HookOrder
@@ -31,7 +33,9 @@ from .core.online_search import OnlineSearchClient, OnlineSearchConfig
 from .core.persona_bridge import PersonaProfile, read_persona
 from .core import persona_start
 from .core.writing_craft import WRITING_GUIDE
+from .core.llm_usage import UsageLedger
 from .core.models import LifeEvent, WorldState
+from .core.rng import rng_for
 from .core.store import append_event_log, clear_state, load_state, save_state
 from .core.world import SimWorld
 from .interfaces import trend
@@ -40,6 +44,7 @@ from .interfaces.life_api import LifeAPI
 from .interfaces.webui import WebUI
 from .voice import activity as voice_activity
 from .voice import targets as voice_targets
+from .sim import meal_dialogue as meal_dialogue_mod
 
 log = logging.getLogger(__name__)
 
@@ -94,12 +99,15 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         # 人设与联网资料是表达层参考，不是硬规则；只在首次开局用来播种。
         self._persona: PersonaProfile = PersonaProfile()
         self._online: Optional[OnlineSearchClient] = None
+        # 模型实际用量旁路账本。只记录调用元数据与宿主回传 usage，不含提示词或密钥。
+        self._usage: Optional[UsageLedger] = None
 
     # ------------------------------------------------------------ 生命周期
 
     async def on_load(self) -> None:
         """加载：定数据目录 → 读档 → 建世界 → 探身体 → 起节拍。"""
         self._resolve_data_dir()
+        self._reset_usage()
         await self._refresh_persona()
         self._ensure_world()
         self._reset_online()
@@ -117,6 +125,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                 await task
         self._tasks = []
         await self._close_online()
+        self._close_usage()
         self._save()
         log.info("麦麦生活-可能是学生 已卸载")
 
@@ -131,6 +140,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                 self._save()
         await self._close_online()
         self._reset_online()
+        self._reset_usage()
         log.info("配置已更新（scope=%s version=%s）", scope, version)
 
     async def _refresh_persona(self) -> None:
@@ -176,6 +186,48 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         if client is not None:
             with suppress(Exception):
                 await client.aclose()
+
+    def _local_price_table(self) -> Optional[Dict[str, Any]]:
+        """把用户明确填写的三档单价冻结成账本价目；留空或填错就不估算。"""
+        cfg = getattr(getattr(self, "config", None), "llm", None)
+        raw = [getattr(cfg, name, "") for name in (
+            "usage_cost_input", "usage_cost_cached", "usage_cost_output")]
+        if not all(isinstance(value, str) and value.strip() for value in raw):
+            return None
+        try:
+            rates = [Decimal(value.strip()) for value in raw]
+            if any(not rate.is_finite() or rate < 0 for rate in rates):
+                raise ValueError("单价须为非负有限数")
+            shown = [format(rate.normalize(), "f") for rate in rates]
+            return {
+                "version": "本地估算-输入%s-缓存%s-输出%s" % tuple(shown),
+                "currency": "CNY",
+                "rules": [{"task": "*", "model": "*", "priority": 0,
+                           "input_per_million": shown[0],
+                           "cache_input_per_million": shown[1],
+                           "output_per_million": shown[2]}],
+            }
+        except (InvalidOperation, ValueError) as exc:
+            log.warning("本地 LLM 单价未启用（需三个非负数字）：%s", exc)
+            return None
+
+    def _close_usage(self) -> None:
+        ledger = getattr(self, "_usage", None)
+        self._usage = None
+        if ledger is not None:
+            with suppress(Exception):
+                ledger.close()
+
+    def _reset_usage(self) -> None:
+        self._close_usage()
+        if self._data_dir is None:
+            return
+        try:
+            price_table = self._local_price_table()
+            self._usage = UsageLedger(self._data_dir / "usage.sqlite3", price_table=price_table)
+        except Exception as exc:  # noqa: BLE001
+            self._usage = None
+            log.warning("LLM 用量账本暂不可用，叙事照常运行：%s", exc)
 
     # ------------------------------------------------------------ 装配
     def _resolve_data_dir(self) -> None:
@@ -229,6 +281,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         self._pending_trend = None
         self._last_attempt_at = 0.0
         self._activity_saved_at = 0.0
+        meal_dialogue_mod.clear_runtime(state)
         self._save()
         self._write_link_status()
         log.info("世界已重建：旧种子 %s → 新种子 %s（旧档在 archive/）",
@@ -390,7 +443,11 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         if self.world is None or not getattr(self.config.world, "enabled", True):
             return
         now = datetime.now().replace(microsecond=0)
-        result = self.world.tick(now, origin="tick")
+        # 已经问出口的外食推荐：先等答复、按点催一次或到点自己定；这一小会儿不推进后面的格。
+        if meal_dialogue_mod.pending(self.world.state) is not None:
+            if await self._service_meal_wait(now):
+                return
+        result = self.world.tick(now, origin="tick", hold=self._hold_for_meal)
         events = list(getattr(result, "events", []) or [])
         if events:
             try:
@@ -422,7 +479,210 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             self._last_saved_slots = 0
             self._last_save_day = now.date().isoformat()
 
+        if getattr(self.world.engine, "_deferred_meal", None):
+            if await self._offer_meal_choice(now):
+                self._save()
+                return
+            # 这次没开口（意愿/门槛/没找到人）：同一时刻放行，照常自己决定这顿吃什么。
+            result = self.world.tick(now, origin="tick", hold=None)
+            later = list(getattr(result, "events", []) or [])
+            events.extend(later)
+            if later:
+                try:
+                    append_event_log(self._data_dir, [e.to_dict() for e in later], at=now)
+                except Exception:  # noqa: BLE001
+                    log.debug("事件日志写入失败", exc_info=True)
+            self._last_saved_slots += int(getattr(result, "slots_done", 0) or 0)
+
         await self._maybe_speak(now, events)
+
+    # ------------------------------------------------------------ 外食时商量一句
+
+    def _hold_for_meal(self, day: Any, slot: Any) -> Optional[Dict[str, Any]]:
+        """引擎到饭点时问一句：这顿本来可能去校外吃吗？只试算，不扣款、不写事件。"""
+        if self.world is None or meal_dialogue_mod.pending(self.world.state) is not None:
+            return None
+        state = self.world.state
+        day_s, slot_id = day.isoformat(), str(getattr(slot, "id", "") or "")
+        if meal_dialogue_mod.is_handled(state, day_s, slot_id):
+            return None
+        try:
+            try:
+                from .sim import meals as meals_mod, campus_runtime as campus_mod
+            except ImportError:  # pragma: no cover - 单测以插件目录为根
+                from sim import meals as meals_mod, campus_runtime as campus_mod
+            engine = self.world.engine
+            stage = stages_mod.stage_of_state(state)
+            difficulty = str(getattr(engine, "difficulty", "normal") or "normal")
+            bounds = engine._bounds(day)
+            at_home = campus_mod.meal_at_home(state, slot, stage=stage, difficulty=difficulty, bounds=bounds)
+            # 抓起早餐边走边吃，不问“想去哪家店”；到了午晚饭再商量。
+            if meals_mod.is_on_the_way_breakfast(slot):
+                return None
+            plan = meals_mod.plan_meal(state, slot, rng_for(state.meta.seed, day, getattr(slot, "id", ""), "event"), at_home=at_home)
+            if str(plan.get("venue") or "") != "校外小店":
+                return None
+            return {"day": day_s, "slot_id": slot_id, "meal": str(plan.get("meal") or ""),
+                    "dish": str(plan.get("name") or ""), "label": str(plan.get("label") or "这一顿"),
+                    "price": float(plan.get("price") or 0.0), "at_home": bool(at_home)}
+        except Exception:  # noqa: BLE001 - 只是能不能问一句的预判，出错就照常吃
+            log.debug("外食预判失败，按原计划结算", exc_info=True)
+            return None
+
+    def _forget_meal_offer(self, meal_id: str) -> None:
+        pending = getattr(self, "_pending_trend", None)
+        if isinstance(pending, dict) and str(pending.get("meal_id") or "") == str(meal_id):
+            self._pending_trend = None
+
+    async def _service_meal_wait(self, now: datetime) -> bool:
+        """返回 True 表示还在等；False 表示已经决定了，可以继续正常结算。"""
+        if self.world is None:
+            return False
+        state = self.world.state
+        row = meal_dialogue_mod.pending(state)
+        if row is None:
+            return False
+        meal_id = str(row.get("id") or "")
+        ts = now.timestamp()
+        try:
+            if row.get("decision"):
+                outcome = "delegated" if row.get("decision") == "self" else "user_recommendation"
+                meal_dialogue_mod.finish(state, meal_id, outcome)
+                self._forget_meal_offer(meal_id)
+                self._save()
+                return False
+            status = str(row.get("status") or "")
+            if status in ("queued", "sending"):
+                try:
+                    waited = ts - float(row.get("queued_at") or row.get("created_at") or ts)
+                except (TypeError, ValueError, OverflowError):
+                    waited = 0.0
+                if waited >= meal_dialogue_mod.CONFIRM_WAIT_SECONDS:
+                    # planner 没接或还没说出来，不能把后面的生活一直扣在饭点。
+                    meal_dialogue_mod.finish(state, meal_id, "offer_not_confirmed")
+                    self._forget_meal_offer(meal_id)
+                    self._save()
+                    return False
+                return True
+            if status == "asked":
+                try:
+                    due_at = float(row.get("deadline_at") or 0.0)
+                except (TypeError, ValueError, OverflowError):
+                    due_at = 0.0
+                if ts >= due_at:
+                    meal_dialogue_mod.finish(state, meal_id, "waited_five_minutes_self_choice")
+                    self._save()
+                    return False
+                if meal_dialogue_mod.due_nudge(row, ts):
+                    stream_id = str(row.get("stream") or "")
+                    if stream_id:
+                        try:
+                            await self.ctx.send.text(meal_dialogue_mod.nudge_line(state, row), stream_id)
+                            meal_dialogue_mod.mark_nudged(state, meal_id, ts)
+                            self._save()
+                        except Exception:  # noqa: BLE001 - 催一次失败不挡住到点自选
+                            log.debug("外食提醒发送失败", exc_info=True)
+                return True
+            meal_dialogue_mod.finish(state, meal_id, "unknown_state")
+            self._forget_meal_offer(meal_id)
+            self._save()
+            return False
+        except Exception:  # noqa: BLE001 - 状态坏了也必须让这顿能继续
+            log.exception("外食等待状态处理失败，放行本轮")
+            return False
+
+    async def _offer_meal_choice(self, now: datetime) -> bool:
+        """本来可能外食时，按意愿和原有主动发言门槛问一句推荐。True 表示已问/已递出。"""
+        if self.world is None:
+            return False
+        deferred = getattr(self.world.engine, "_deferred_meal", None)
+        if not isinstance(deferred, dict):
+            return False
+        state = self.world.state
+        info = deferred.get("info") if isinstance(deferred.get("info"), dict) else {}
+        day, slot_id = str(deferred.get("day") or ""), str(deferred.get("slot_id") or "")
+
+        def skip(reason: str) -> bool:
+            meal_dialogue_mod.mark_handled(state, day, slot_id, reason)
+            self._save()
+            return False
+
+        cfg = self.config.voice
+        if not getattr(cfg, "proactive_enabled", True):
+            return skip("proactive_disabled")
+        if not getattr(cfg, "meal_ask_enabled", True):
+            return skip("meal_ask_disabled")
+        try:
+            try:
+                from .voice import share as share_mod
+            except ImportError:  # pragma: no cover
+                from voice import share as share_mod
+            blocked = share_mod.gate(state, cfg, now, slot_kind="meal",
+                                     quiet_in_class=bool(getattr(cfg, "quiet_in_class", True)))
+        except Exception:  # noqa: BLE001
+            blocked = "gate_error"
+        if blocked:
+            return skip("gate:%s" % blocked)
+        if not self._attempt_ready(now, cfg):
+            return skip("not_this_moment")
+        try:
+            chance = float(getattr(cfg, "meal_ask_chance", 0.65))
+        except (TypeError, ValueError, OverflowError):
+            chance = 0.65
+        if chance <= 0.0 or random.random() >= chance:
+            return skip("not_this_time")
+        targets = await self._speech_targets()
+        if not targets:
+            return skip("no_target")
+        row = meal_dialogue_mod.create_pending(
+            state, day=day, slot_id=slot_id, meal=str(info.get("meal") or ""),
+            dish=str(info.get("dish") or ""), label=str(info.get("label") or "这一顿"),
+            price=info.get("price", 0.0), now_ts=now.timestamp(), stream=targets[0], status="queued")
+        meal_id = str(row["id"])
+        fact, why = meal_dialogue_mod.build_invitation(state, row)
+        try:
+            impulse = share_mod.Impulse("event", why, fact)
+        except Exception:  # noqa: BLE001
+            meal_dialogue_mod.finish(state, meal_id, "invitation_error")
+            self._save()
+            return False
+        self._last_attempt_at = now.timestamp()
+        self._save()   # queued 状态先落盘：就算此刻进程退出，也不会永远停在问句上
+        if bool(getattr(cfg, "planner_trigger", True)):
+            if await self._trigger_planner_speech(targets, impulse, now):
+                pending = self._pending_trend
+                if isinstance(pending, dict):
+                    pending["meal_id"] = meal_id
+                    meal_dialogue_mod.mark_queued(
+                        state, meal_id, now.timestamp(), stream=str(pending.get("stream") or targets[0]),
+                        task_id=str(pending.get("task_id") or ""))
+                self._save()
+                return True
+        try:
+            text = await share_mod.decide(
+                impulse, state, self._llm_generate,
+                enabled=bool(getattr(self.config.llm, "enabled", True)),
+                task_name=str(self.config.llm.task_for("polish")))
+        except Exception:  # noqa: BLE001
+            log.debug("外食邀请没生成出来", exc_info=True)
+            text = None
+        if not text:
+            meal_dialogue_mod.finish(state, meal_id, "decided_not_to_ask")
+            self._save()
+            return False
+        row["status"] = "sending"   # 发送前先标；进程若恰在此刻退出，queued_at 仍会兜住超时
+        self._save()
+        stream_id = str(targets[0])
+        try:
+            await self.ctx.send.text(text, stream_id)
+        except Exception:  # noqa: BLE001
+            log.warning("外食邀请没发出去，这顿自己定", exc_info=True)
+            meal_dialogue_mod.finish(state, meal_id, "send_failed")
+            self._save()
+            return False
+        meal_dialogue_mod.mark_asked(state, meal_id, now.timestamp())
+        self._note_said(text, impulse, now)   # 真发出去才算一次主动发言，并落盘等待状态
+        return True
 
     def _save(self) -> None:
         if self.world is None or self._data_dir is None:
@@ -818,6 +1078,10 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             if not response:
                 return
             self._pending_trend = None
+            meal_id = str(pending.get("meal_id") or "")
+            if meal_id and self.world is not None:
+                # 此时才真正问出口：三分钟的催和五分钟的自选都从这条消息开始算。
+                meal_dialogue_mod.mark_asked(self.world.state, meal_id, now.timestamp())
             self._note_said(response,
                             _TrendEcho(str(pending.get("fact") or ""),
                                        str(pending.get("why") or ""),
@@ -875,6 +1139,54 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                 self._activity_saved_at = now.timestamp()
         except Exception:  # noqa: BLE001 - 学习失败不能挡住正常聊天与唤醒
             log.debug("分时活跃度观察失败", exc_info=True)
+
+    @HookHandler(
+        "chat.receive.after_process",
+        name="mai_student_meal_recommendation",
+        description="问过对方外食推荐后，只从同一私聊收下那道菜或交还选择权的答复",
+        mode=HookMode.OBSERVE,
+        error_policy=ErrorPolicy.SKIP,
+    )
+    async def record_meal_recommendation(self, message: Optional[Dict[str, Any]] = None,
+                                         **kwargs: Any) -> None:
+        try:
+            if self.world is None:
+                return
+            state = self.world.state
+            row = meal_dialogue_mod.pending(state)
+            if row is None or row.get("status") != "asked":
+                return
+            msg = message if isinstance(message, dict) else kwargs.get("message")
+            if not isinstance(msg, dict) or msg.get("is_notify"):
+                return
+            info = msg.get("message_info") if isinstance(msg.get("message_info"), dict) else {}
+            if info.get("group_info"):
+                return
+            chat_type = str(msg.get("chat_type") or info.get("chat_type") or "").strip().lower()
+            if chat_type and chat_type != "private":
+                return
+            stream_id = str(msg.get("session_id") or msg.get("stream_id") or "").strip()
+            if not stream_id or stream_id != str(row.get("stream") or ""):
+                return   # 只认刚才问了的那一个私聊，群里起哄或别人来答都不算
+            user_info = info.get("user_info") if isinstance(info.get("user_info"), dict) else {}
+            sender = str(user_info.get("user_id") or "").strip()
+            raw_target = str(getattr(self.config.voice, "target_qq", "") or "").strip()
+            if raw_target:
+                qqs = voice_targets.parse_qqs(raw_target)
+                if not sender or not qqs or sender not in qqs:
+                    return
+            if stream_id not in await self._hint_streams():
+                return
+            text = meal_dialogue_mod.message_text(msg)
+            if not text:
+                return
+            now = datetime.now().replace(microsecond=0)
+            result = meal_dialogue_mod.record_answer(state, text, now.timestamp())
+            if result != "none":
+                self._save()
+                log.info("外食推荐已收到（%s）：这一顿按答复来", result)
+        except Exception:  # noqa: BLE001 - 闲聊接收失败不能挡住正常对话
+            log.debug("外食推荐答复处理失败", exc_info=True)
 
     @HookHandler(
         "chat.receive.after_process",
@@ -1021,11 +1333,43 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         return "\n\n".join(parts)
     # ------------------------------------------------------------ LLM 润色
 
+    def _record_llm_usage(self, raw: Any, *, task_name: str, status: str, elapsed_ms: int) -> None:
+        """每次真实调用都旁路记账；统计故障绝不打断叙事或改变返回值。"""
+        ledger = getattr(self, "_usage", None)
+        if ledger is None:
+            return
+        try:
+            task = str(task_name or "").strip().lower()
+            feature = "narrative" if task == "planner" else ("polish" if task == "utils" else "other")
+            result = ledger.record(raw, feature=feature, status=status, elapsed_ms=elapsed_ms, task_name=task)
+            if isinstance(result, dict) and result.get("error"):
+                log.debug("LLM 用量账本未写入：%s", result.get("error"))
+        except Exception as exc:  # noqa: BLE001
+            log.debug("LLM 用量记账失败，不影响调用：%s", exc)
+
+    def _record_external_search_usage(self, raw: Any, *, status: str, elapsed_ms: int,
+                                      requested_model: str = "", error: str = "") -> None:
+        """可选外部模型适配器的旁路记账；未启用或搜索失败均不影响正文生成。"""
+        ledger = getattr(self, "_usage", None)
+        if ledger is None:
+            return
+        try:
+            shaped = dict(raw) if isinstance(raw, Mapping) else {"success": status == "ok"}
+            if error and not shaped.get("error"):
+                shaped["error"] = error
+            result = ledger.record(shaped, feature="online", status=status, elapsed_ms=elapsed_ms,
+                                   task_name="online", requested_model=requested_model)
+            if isinstance(result, dict) and result.get("error"):
+                log.debug("联网用量账本未写入：%s", result.get("error"))
+        except Exception as exc:  # noqa: BLE001
+            log.debug("联网用量记账失败，不影响调用：%s", exc)
+
     async def _llm_generate(self, prompt: str, task_name: str = "") -> str:
         """给表达层用的模型通道。失败就抛，让调用方回退模板。
 
         task_name 由调用方按职责给（叙事走 planner、润色走 utils）；
-        不给就按 polish 那一档兜底。
+        不给就按 polish 那一档兜底。真正发到宿主的每次调用都记入用量账本，
+        超时、取消和失败也留记录；不把宿主的全站统计冒充本插件的用量。
         """
         cfg = self.config.llm
         day = datetime.now().date().isoformat()
@@ -1049,23 +1393,44 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         async def call() -> Any:
             return await self.ctx.llm.generate(prompt, task_name=task_name)
 
-        raw = await asyncio.wait_for(call(), timeout=timeout)
-        self._llm_used_today += 1
-        if not isinstance(raw, dict):
-            raise RuntimeError("LLM 返回不是字典")
-        if raw.get("success") is False:
-            raise RuntimeError(str(raw.get("error") or "LLM 调用失败"))
-        for key in ("content", "text", "response", "message", "answer"):
-            value = raw.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-        data = raw.get("data")
-        if isinstance(data, dict):
-            for key in ("content", "text", "response"):
-                value = data.get(key)
+        started = time.perf_counter()
+        raw: Any = None
+        status = "ok"
+        try:
+            try:
+                raw = await asyncio.wait_for(call(), timeout=timeout)
+            except asyncio.TimeoutError:
+                status = "timeout"
+                raise
+            except asyncio.CancelledError:
+                status = "cancelled"
+                raise
+            self._llm_used_today += 1
+            if not isinstance(raw, dict):
+                status = "invalid"
+                raise RuntimeError("LLM 返回不是字典")
+            if raw.get("success") is False:
+                status = "error"
+                raise RuntimeError(str(raw.get("error") or "LLM 调用失败"))
+            for key in ("content", "text", "response", "message", "answer"):
+                value = raw.get(key)
                 if isinstance(value, str) and value.strip():
                     return value.strip()
-        raise RuntimeError("LLM 返回里没有可用文本")
+            data = raw.get("data")
+            if isinstance(data, dict):
+                for key in ("content", "text", "response"):
+                    value = data.get(key)
+                    if isinstance(value, str) and value.strip():
+                        return value.strip()
+            status = "invalid"
+            raise RuntimeError("LLM 返回里没有可用文本")
+        except Exception:
+            if status == "ok":
+                status = "error"
+            raise
+        finally:
+            self._record_llm_usage(raw, task_name=task_name, status=status,
+                                   elapsed_ms=int((time.perf_counter() - started) * 1000))
 
 
 def create_plugin() -> MaiBotPlugin:
