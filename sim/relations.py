@@ -329,6 +329,13 @@ def _dialogue_for(npc: NPCState, inter: Dict[str, Any], *,
         special = _COLLEGE_USER_TEXTS.get(key)
         if special:
             return special
+    if at_home and role != "妈妈":
+        # 在家/假期里朋辈优先用隔着手机的文案，不能落进食堂/宿舍段子；
+        # 妈妈继续走下面 _ROLE_TEXTS 里「在家」口吻的专属台词。
+        if inter.get("home_texts"):
+            return tuple(inter["home_texts"])
+        if role in _COLLEGE_PEERS and key in _HOME_PEER_TEXTS:
+            return _HOME_PEER_TEXTS[key]
     if stage == "college" and role in _COLLEGE_PEERS:
         special = _COLLEGE_TEXTS.get(("__peer__", key))
         if special:
@@ -523,7 +530,8 @@ def ensure_roster(state: WorldState, seed: int) -> None:
 
 def maybe_event(state: WorldState, slot: Any, subject: Optional[str],
                 r: Optional[random.Random] = None, *,
-                at_home: bool = False, stage: str = "senior") -> List[LifeEvent]:
+                at_home: bool = False, stage: str = "senior",
+                holiday: bool = False) -> List[LifeEvent]:
     """抽样一条人际互动。只改关系与 needs，不做 IO。
 
     at_home：这一格她不在学校（放学后在家 / 周末）。选文案时要避开
@@ -541,7 +549,7 @@ def maybe_event(state: WorldState, slot: Any, subject: Optional[str],
     if not state.npcs:
         return []
 
-    npc = _pick_npc(state, kind, r, at_home=at_home, stage=stage)
+    npc = _pick_npc(state, kind, r, at_home=at_home, stage=stage, holiday=holiday)
     if npc is None:
         return []
     inter = _pick_interaction(npc, r, state=state, stage=stage)
@@ -564,12 +572,15 @@ def maybe_event(state: WorldState, slot: Any, subject: Optional[str],
 
 
 def _pick_npc(state: WorldState, slot_kind: str, r: random.Random, *,
-              at_home: bool = False, stage: str = "senior") -> Optional[NPCState]:
+              at_home: bool = False, stage: str = "senior",
+              holiday: bool = False) -> Optional[NPCState]:
     affin = set(_ROLE_AFFINITY.get(slot_kind, ()))
     peers = {"同桌", "死党", "隔壁班同学"}
     if at_home:
         # 放学/周末可以线上找同学、和妈妈说话；班主任和食堂阿姨不跟着回家。
-        allowed = (affin | peers | {"妈妈", ROLE_USER}) - {"班主任", "食堂阿姨", "宿管", "班长"}
+        # 长假里多一个低频微信的班长，家里人权重也提上来。
+        extra_peers = {"班长"} if holiday else set()
+        allowed = (affin | peers | extra_peers | {"妈妈", ROLE_USER}) - {"班主任", "食堂阿姨", "宿管"}
     else:
         # 只抽这一时段真可能同框的人，不再让权重把无关角色全放进池子。
         allowed = (affin | ({"同桌"} if slot_kind == "rest" else set())) - {"妈妈", ROLE_USER}
@@ -585,6 +596,11 @@ def _pick_npc(state: WorldState, slot_kind: str, r: random.Random, *,
         w = 0.25 + _clamp(npc.closeness)
         if npc.role in affin:
             w += 1.1
+        if at_home and holiday:
+            if npc.role == "妈妈":
+                w += 1.1     # 假期家里人就在家，妈妈不是稀有角色
+            elif npc.role in peers or npc.role == "班长":
+                w *= 0.60    # 同学以低频微信为主，不挤满假期家里的白天
         if npc.conflict_level >= 3:
             w *= 0.25        # 摊牌之后基本不来往
         elif npc.conflict_level == 2:

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime, timedelta
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 from . import calendar as calendar_mod
 from . import clock
@@ -207,6 +207,36 @@ def _stored(state: Any, day: date) -> Optional[Dict[str, Any]]:
     return dict(rec) if isinstance(rec, Mapping) else None
 
 
+def _vacation_index(day: date) -> int:
+    """这个日期是长假的第几天（0 起）；非寒暑假按 0 算。"""
+    name = calendar_mod.holiday_name(day)
+    if name == "寒假":
+        return max(0, (day - date(day.year, 1, 25)).days)
+    if name == "暑假":
+        return max(0, (day - date(day.year, 7, 10)).days)
+    return 0
+
+
+def _holiday_wind_progress(state: Any, day: date) -> Tuple[Optional[str], float]:
+    """假期阶段与收心进度 p∈[0,1]：最后一个假期夜晚 p=1（对齐上学作息）。"""
+    phase = calendar_mod.holiday_phase(day)
+    if phase != calendar_mod.HOLIDAY_WINDDOWN:
+        return phase, 0.0
+    if calendar_mod.holiday_name(day) == "寒假":
+        cny = calendar_mod.lunar_new_year(day.year)
+        wind_start = (cny + timedelta(days=5)) if cny is not None else (date(day.year, 1, 25) + timedelta(days=25))
+    else:
+        wind_start = date(day.year, 7, 10) + timedelta(days=40)
+    try:
+        target_day = calendar_mod.next_school_day(day, state)
+    except Exception:  # noqa: BLE001
+        target_day = wind_start + timedelta(days=14)
+    last_night = target_day - timedelta(days=1)
+    span = max(1, (last_night - wind_start).days)
+    p = max(0.0, min(1.0, (day - wind_start).days / float(span)))
+    return phase, p
+
+
 def default_bedtime(state: Any, day: date, plan: Optional[str] = None,
                     cfg: Any = None) -> int:
     """这一晚默认几点睡：由「累不累、睡债、夜猫子标签」推出来，带一点确定性抖动。
@@ -240,6 +270,19 @@ def default_bedtime(state: Any, day: date, plan: Optional[str] = None,
     minutes = base + int(50 * fatigue + 25 * debt) + (35 if owl else 0) + int(drift)
 
     if home:
+        phase, p = _holiday_wind_progress(state, day)
+        if phase == calendar_mod.HOLIDAY_REST:
+            # 前两周「还睡债」先按平时在家基线睡；两周后「舍不得睡」逐步往后漂，最多漂约 55 分钟。
+            mid_drift = min(55, max(0, _vacation_index(day) - 13) * 3)
+            minutes += mid_drift
+        elif phase == calendar_mod.HOLIDAY_CNY:
+            # 过年热闹、守岁，比平常在家略晚一点。
+            minutes += 10
+        elif phase == calendar_mod.HOLIDAY_WINDDOWN:
+            # 收心：不是开学当天硬切，而是每晚往上学基线拉近一截，最后一晚对齐。
+            school_cfg = parse_hhmm(_rc(cfg, "school_bedtime", "")) or _NIGHT_BASE_SCHOOL
+            school_target = school_cfg + int(jitter(r, -5.0, 5.0))
+            minutes = int(round(school_target + (1.0 - p) * (minutes - school_target)))
         return _clamp(minutes, 22 * 60, clock.BEDTIME_CEIL)
     if clock.is_boarding(_difficulty(state)):
         # 住宿生有熄灯：再怎么熬，也不能熬到天亮
@@ -313,9 +356,17 @@ def set_evening(state: Any, day: date, mode: str, *, source: str = "manual",
 
 
 def default_wake(state: Any, day: date, cfg: Any = None) -> int:
-    """在家那天默认几点起：按「昨晚几点睡 + 该睡够几小时」反推，不设闹钟。"""
+    """在家那天默认几点起：按「昨晚几点睡 + 该睡够几小时」反推，不设闹钟。
+
+    假期三阶段：前两周吃身体/本地 sleep_debt 多睡一会儿（还睡眠债）；中期随漂晚自然晚起；
+    winddown 按进度往上学起床点（06:50）线性拉回，开学前一天不再一觉睡到十点。
+    """
     hours = _as_float(_rc(cfg, "home_sleep_hours", _HOME_SLEEP_HOURS), _HOME_SLEEP_HOURS)
     hours = max(6.0, min(11.0, hours))
+    phase, p = _holiday_wind_progress(state, day)
+    if phase == calendar_mod.HOLIDAY_REST:
+        # sleep_debt 已被 physiology 从身体侧 sleep_debt(小时) 归一化同步进来
+        hours = min(11.0, hours + 2.0 * _sleep_debt(state))
     prev = _bedtime_of(state, day - timedelta(days=1), cfg)
     # 昨晚可能是 23:xx（当天轴）也可能是 01:xx（次日轴），取模回到「今天几点」
     wake = (prev + int(hours * 60)) % clock.MINUTES_PER_DAY
@@ -326,9 +377,17 @@ def default_wake(state: Any, day: date, cfg: Any = None) -> int:
     ceil = _clamp(ceil, 8 * 60, clock.HOME_WAKE_CEIL)
     if _college:
         ceil = max(ceil, 11 * 60 + 30)
+    if phase == calendar_mod.HOLIDAY_REST:
+        # 还睡债的日子里允许比配置上限多赖一会儿（仍在 clock 的 11:30 硬顶内）
+        ceil = min(clock.HOME_WAKE_CEIL, ceil + int(45 * _sleep_debt(state)))
     floor = _clamp(_minute_setting(cfg, "home_wake_earliest", 8 * 60),
                    clock.HOME_WAKE_FLOOR, ceil)
-    return _clamp(wake, floor, ceil)
+    wake = _clamp(wake, floor, ceil)
+    if phase == calendar_mod.HOLIDAY_WINDDOWN:
+        school_wake = clock.MORNING_WAKE_BASE
+        wake = int(round(school_wake + (1.0 - p) * (wake - school_wake)))
+        wake = _clamp(wake, clock.HOME_WAKE_FLOOR, clock.HOME_WAKE_CEIL)
+    return wake
 
 
 # ---------------------------------------------------------------- 对外

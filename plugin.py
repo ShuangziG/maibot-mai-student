@@ -17,6 +17,7 @@ import inspect
 import logging
 import random
 import time
+import uuid
 from contextlib import suppress
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta
@@ -39,6 +40,7 @@ from .core.rng import rng_for
 from .core.store import append_event_log, clear_state, load_state, save_state
 from .core.world import SimWorld
 from .interfaces import trend
+from .interfaces import drawing_bridge
 from .interfaces.body_bridge import BodyBridge, NullBridge
 from .interfaces.life_api import LifeAPI
 from .interfaces.webui import WebUI
@@ -96,6 +98,11 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         # 注意：这里不能叫 _hint_streams，否则会遮蔽同名方法 _hint_streams()
         self._hint_streams_cache: Optional[List[str]] = None
         self._hint_streams_cache_at: float = 0.0
+        # 生活随拍：绘图插件可用性探测缓存与最小间隔（账本落 state.evolution）
+        self._photo_probe_done: bool = False
+        self._photo_probe_ok: bool = False
+        self._photo_last_at: float = 0.0
+        self._photo_recovering: set[str] = set()
         # 人设与联网资料是表达层参考，不是硬规则；只在首次开局用来播种。
         self._persona: PersonaProfile = PersonaProfile()
         self._online: Optional[OnlineSearchClient] = None
@@ -141,6 +148,9 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         await self._close_online()
         self._reset_online()
         self._reset_usage()
+        # 随拍的探测缓存作废：装好/卸掉绘图插件、改联动开关后下一拍重新探测
+        self._photo_probe_done = False
+        self._photo_probe_ok = False
         log.info("配置已更新（scope=%s version=%s）", scope, version)
 
     async def _refresh_persona(self) -> None:
@@ -495,6 +505,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             self._last_saved_slots += int(getattr(result, "slots_done", 0) or 0)
 
         await self._maybe_speak(now, events)
+        await self._maybe_send_photo(now, events)
 
     # ------------------------------------------------------------ 外食时商量一句
 
@@ -876,6 +887,192 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         log.info("趋势已递给 planner，等待回复确认（%s）",
                  str(getattr(impulse, "fact", "") or getattr(impulse, "why", ""))[:50])
         return True
+
+    # ------------------------------------------------------------ 生活随拍（联动绘图插件）
+
+    def _photo_ledger(self) -> Dict[str, Any]:
+        """随拍账本：挂在 state.evolution 上，随 _save 落盘（request_id 必须先持久化）。"""
+        evolution = getattr(self.world.state, "evolution", None)
+        if not isinstance(evolution, dict):
+            return {"date": "", "count": 0, "recent": []}
+        ledger = evolution.get("photo_ledger")
+        if not isinstance(ledger, dict):
+            ledger = {"date": "", "count": 0, "recent": []}
+            evolution["photo_ledger"] = ledger
+        return ledger
+
+    async def _maybe_send_photo(self, now: datetime, events: List[LifeEvent]) -> None:
+        """自由时间的随拍：挑事件 → 拼画面 → 交给绘图插件，即发即忘。
+
+        开关默认关；绘图插件不可用、没配投递目标、到量了，都只是这次没拍。
+        """
+        cfg = self.config.photo
+        if not getattr(cfg, "enabled", False) or self.world is None:
+            return
+        if not self._photo_probe_done:
+            self._photo_probe_ok = await drawing_bridge.available(self.ctx)
+            self._photo_probe_done = True
+            if not self._photo_probe_ok:
+                log.info("绘图插件不可用或联动开关未开，生活随拍停用")
+        if not self._photo_probe_ok:
+            return
+        # 恢复不受「今天新拍照已够量 / 这一拍没可拍事件」影响，只要桥在线就按原键续查
+        self._schedule_photo_recovers()
+        day = now.date().isoformat()
+        ledger = self._photo_ledger()
+        if str(ledger.get("date") or "") != day:
+            ledger["date"] = day
+            ledger["count"] = 0
+        # 账本 recent 跨天保留：隔夜还没确认回执的单子不能被跨天清空丢掉
+        recent = ledger.get("recent")
+        if isinstance(recent, list) and len(recent) > 20:
+            del recent[:-20]
+        picked = drawing_bridge.pick_photo_event(events)
+        if picked is None:
+            return
+        limit = max(0, int(getattr(cfg, "daily_limit", 2) or 0))
+        if int(ledger.get("count") or 0) >= limit:
+            return
+        gap_minutes = max(1, int(getattr(cfg, "min_gap_minutes", 90) or 90))
+        if now.timestamp() - self._photo_last_at < gap_minutes * 60:
+            return
+        targets = await self._speech_targets()
+        if not targets:
+            return  # 没有能收图的私聊，宁可不发也不乱投
+        kind, text = picked
+        use_self = bool(getattr(cfg, "use_self_reference", True))
+        selfie_chance = min(1.0, max(0.0, int(getattr(cfg, "selfie_chance", 30) or 0) / 100.0))
+        prompt, is_selfie = drawing_bridge.build_prompt(
+            kind, text, random.random(), selfie_chance)
+        if is_selfie and not use_self:
+            return  # 这次想自拍但自我形象没开：不硬画，等下一个场景
+        request_id = uuid.uuid4().hex
+        recent = ledger.setdefault("recent", [])
+        if not isinstance(recent, list):
+            recent = []
+            ledger["recent"] = recent
+        row: Dict[str, Any] = {"request_id": request_id, "at": now.isoformat(),
+                               "kind": kind, "selfie": bool(is_selfie),
+                               "status": "submitting", "counted": False}
+        recent.append(row)
+        del recent[:-20]
+        self._photo_last_at = now.timestamp()
+        self._save()
+        self._tasks.append(asyncio.create_task(
+            self._photo_submit(prompt=prompt, stream_id=targets[0],
+                               request_id=request_id, selfie=bool(is_selfie),
+                               row=row)))
+
+    async def _photo_submit(self, *, prompt: str, stream_id: str,
+                            request_id: str, selfie: bool,
+                            row: Dict[str, Any]) -> None:
+        """后台提交一次随拍。结果只记日志和账本，绝不换键重提；未知回执留给 recover 原键找回。"""
+        result = await drawing_bridge.submit_photo(
+            self.ctx, prompt=prompt, stream_id=stream_id, request_id=request_id,
+            selfie=selfie, self_tags=[])
+        now_ts = time.time()
+        if isinstance(row, dict):
+            status = str(result.get("status") or "unknown")
+            row["status"] = status
+            if result.get("task_id"):
+                row["task_id"] = result["task_id"]
+            if result.get("error"):
+                row["error"] = result["error"]
+            if status == "submission_unknown":
+                row["recover_attempts"] = 0
+                row["next_recover_at"] = now_ts + 60.0
+                row["recover_until"] = now_ts + 45 * 60.0
+                row["recover_exhausted"] = False
+        if result.get("ok"):
+            if self.world is not None:
+                ledger = self._photo_ledger()
+                ledger["count"] = int(ledger.get("count") or 0) + 1
+            if isinstance(row, dict):
+                row["counted"] = True
+            log.info("随拍已交给绘图插件（%s），生成后直接投递到私聊", result.get("status"))
+        else:
+            log.warning("随拍没递出去（%s）：%s", result.get("status"),
+                        result.get("error"))
+        self._save()
+
+    def _schedule_photo_recovers(self, max_attempts: int = 5) -> int:
+        """把到点的 `submission_unknown` 行排进后台原键恢复；同一 request_id 同时只跑一个。"""
+        if self.world is None:
+            return 0
+        if not isinstance(getattr(self, "_photo_recovering", None), set):
+            self._photo_recovering = set()
+        ledger = self._photo_ledger()
+        recent = ledger.get("recent")
+        if not isinstance(recent, list):
+            return 0
+        now_ts = time.time()
+        spawned = 0
+        changed = False
+        for row in list(recent):
+            if not isinstance(row, dict) or row.get("status") != "submission_unknown":
+                continue
+            if row.get("recover_exhausted"):
+                continue
+            rid = str(row.get("request_id") or "").strip()
+            if not rid or rid in self._photo_recovering:
+                continue
+            attempts = int(row.get("recover_attempts") or 0)
+            if attempts >= max_attempts:
+                row["recover_exhausted"] = True
+                changed = True
+                continue
+            if "recover_until" not in row:
+                row["recover_until"] = now_ts + 45 * 60.0
+            if now_ts > float(row.get("recover_until") or 0):
+                row["recover_exhausted"] = True
+                changed = True
+                continue
+            if now_ts < float(row.get("next_recover_at") or 0):
+                continue
+            row["recover_attempts"] = attempts + 1
+            row["next_recover_at"] = now_ts + 150.0
+            self._photo_recovering.add(rid)
+            self._tasks.append(asyncio.create_task(
+                self._photo_recover_task(row=row, request_id=rid)))
+            spawned += 1
+            changed = True
+        if changed:
+            self._save()
+        return spawned
+
+    async def _photo_recover_task(self, *, row: Dict[str, Any],
+                                  request_id: str, max_attempts: int = 5) -> Dict[str, Any]:
+        """执行一次原键 recover；找到任务只按「尚未计过数」补计一次名额，绝不重提。"""
+        res: Dict[str, Any] = {}
+        try:
+            res = await drawing_bridge.recover_photo(
+                self.ctx, request_id=request_id, wait_seconds=30.0)
+            if not isinstance(res, dict):
+                res = {}
+            if res.get("task_id"):
+                row["task_id"] = str(res["task_id"])
+            if res.get("done"):
+                row["status"] = str(res.get("status") or "completed")
+                row["recover_done"] = True
+                ledger = self._photo_ledger()
+                row_day = str(row.get("at") or "")[:10]
+                if (not row.get("counted")) and res.get("found") and row_day == str(ledger.get("date") or ""):
+                    ledger["count"] = int(ledger.get("count") or 0) + 1
+                    row["counted"] = True
+            elif int(row.get("recover_attempts") or 0) >= max_attempts or time.time() > float(row.get("recover_until") or 0):
+                row["recover_exhausted"] = True
+            err_code = str(res.get("error_code") or "")
+            err_msg = str(res.get("error") or "")
+            if res.get("found"):
+                row.pop("recover_error", None)
+            else:
+                row["recover_error"] = err_code or err_msg
+            log.info("随拍原键恢复（%s）：status=%s found=%s done=%s",
+                     request_id[:12], row.get("status"), bool(res.get("found")), bool(res.get("done")))
+            return res
+        finally:
+            self._photo_recovering.discard(request_id)
+            self._save()
 
     # ------------------------------------------------------------ 现状注入
 

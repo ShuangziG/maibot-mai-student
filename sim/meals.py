@@ -19,12 +19,16 @@ from dataclasses import dataclass
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from datetime import date as _date
+
 try:  # 宿主按包加载；单测把插件根放在 sys.path 时走下面的绝对导入
-    from ..core.rng import choice, weighted
+    from ..core.rng import choice, weighted, rng_for
     from ..core import clock as clock_mod
+    from ..core import calendar as calendar_mod
 except ImportError:  # pragma: no cover - 单测/冒烟以插件目录为根
-    from core.rng import choice, weighted
+    from core.rng import choice, weighted, rng_for
     from core import clock as clock_mod
+    from core import calendar as calendar_mod
 
 
 @dataclass(frozen=True)
@@ -926,6 +930,49 @@ def _home_routine_plan(state: Any, slot: Any, r: Any, quality: float) -> Dict[st
                    reason=reason, quality=quality)
 
 
+#: 除夕年夜饭菜单（每套都带主食 + 具体菜名，身体食物词表认得出）
+_CNY_FEAST_MENUS: Tuple[str, ...] = (
+    "猪肉白菜水饺、清蒸鲈鱼、红烧排骨、白灼虾和蒜蓉炒青菜",
+    "三鲜水饺、糖醋排骨、清蒸鱼、虾仁炒蛋和蒜蓉油麦菜",
+    "韭菜鸡蛋饺子、土豆炖牛腩、白切鸡、白灼虾和清炒西兰花",
+)
+
+
+def _state_date(state: Any) -> Optional[_date]:
+    raw = str(getattr(getattr(state, "meta", None), "last_tick", "") or "")[:10]
+    try:
+        return _date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def cny_dinner_match(slot: Any, day: Optional[_date]) -> bool:
+    """这一顿是不是除夕的晚餐（身体摘要与选餐器共用）。"""
+    return bool(slot is not None and day is not None
+                and _meal_of(slot)[0] == "晚餐" and calendar_mod.is_cny_eve(day))
+
+
+def cny_feast_plan(state: Any, slot: Any, day: Optional[_date] = None) -> Dict[str, Any]:
+    """除夕年夜饭特餐：菜单由 seed+日期 固定，事件与身体摘要拿到的永远是同一桌菜。
+
+    家里做、不收她的零花钱（price=0），label 仍写「晚餐」让身体按晚餐词表识别，
+    具体菜名放进 name/summary 让身体吃到鱼、虾、排骨、饺子。
+    """
+    if day is None:
+        day = _state_date(state)
+    seed = int(getattr(getattr(state, "meta", None), "seed", 0) or 0)
+    fr = rng_for(seed, "cny-feast", (day or _date(2000, 1, 1)).isoformat())
+    menu = _CNY_FEAST_MENUS[fr.randrange(len(_CNY_FEAST_MENUS))]
+    return {
+        "name": "年夜饭（%s）" % menu,
+        "venue": "家", "price": 0.0, "quality": 0.88, "taste": "好吃",
+        "defect": None, "reason": "除夕一家人团圆吃的年夜饭，家里备的，不花她的零花钱",
+        "poor": False, "meal": "晚餐", "label": "晚餐",
+        "text": "年夜饭摆满了一桌：%s。一家人围着坐下，热汤冒着白气，电视里放着春晚。" % menu,
+        "cny_feast": True,
+    }
+
+
 def plan_meal(state: Any, slot: Any, r: Any, *, at_home: bool, preferred: str = "") -> Dict[str, Any]:
     """规划一餐；只消耗传入的随机流，不修改 state，也不替调用方扣款。
 
@@ -944,6 +991,8 @@ def plan_meal(state: Any, slot: Any, r: Any, *, at_home: bool, preferred: str = 
     # 更适合身体轮询和测试替身；没有可识别名字就按普通一餐处理。
     # 品质先占用本次随机流的第一组数；后面菜品怎么选，都不改变“这一顿本身”的抽样。
     quality = _quality_of(r)
+    if at_home and cny_dinner_match(slot, _state_date(state)):
+        return cny_feast_plan(state, slot)
     stage = _stage_of(state)
     if is_on_the_way_breakfast(slot):
         return _to_go_plan(state, slot, r, quality)
@@ -954,4 +1003,7 @@ def plan_meal(state: Any, slot: Any, r: Any, *, at_home: bool, preferred: str = 
     return _secondary(state, slot, r, bool(at_home), quality, preferred)
 
 
-__all__ = ["plan_meal", "dish_for_text", "is_on_the_way_breakfast"]
+__all__ = [
+    "plan_meal", "dish_for_text", "is_on_the_way_breakfast",
+    "cny_dinner_match", "cny_feast_plan",
+]

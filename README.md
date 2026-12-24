@@ -2,11 +2,9 @@
 
 # 麦麦生活-可能是学生｜学生生活模拟插件
 
-
-[![插件版本](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FShuangziG%2Fmaibot-mai-student%2Fmain%2F_manifest.json&query=%24.version&label=%E7%89%88%E6%9C%AC&color=b4d8c6)](_manifest.json)
 [![Release](https://img.shields.io/github/v/release/ShuangziG/maibot-mai-student?label=Release&color=7ba989)](https://github.com/ShuangziG/maibot-mai-student/releases)
-[![MaiBot](https://img.shields.io/badge/MaiBot-1.3.15–1.4.x-7ba989)](https://docs.maibot.chat/)
-[![SDK](https://img.shields.io/badge/SDK-2.16.x-79a7b8)](https://github.com/Mai-with-u/maibot-plugin-sdk)
+[![MaiBot](https://img.shields.io/badge/MaiBot-1.3.16–1.5.99-7ba989)](https://docs.maibot.chat/)
+[![SDK](https://img.shields.io/badge/SDK-2.7.0–2.99.99-79a7b8)](https://github.com/Mai-with-u/maibot-plugin-sdk)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-79a7b8?logo=python&logoColor=white)](https://github.com/ShuangziG/maibot-mai-student/blob/main/_manifest.json)
 [![License](https://img.shields.io/badge/License-MIT-green)](https://github.com/ShuangziG/maibot-mai-student/blob/main/LICENSE)
 
@@ -64,6 +62,14 @@
 | 🎸放学后 | 17:05–21:20 | 从学校回家、干自己想干的事情、吃晚餐    |
 | 🛁晚间  | 21:20–24:00 | 洗漱、准备睡觉或者稍微熬熬夜        |
 
+
+
+### 寒暑假与春节：假期不是匀速的
+
+- 寒暑假拆成三段：**普通假期（rest）→ 春节段（cny，除夕到初五）→ 收心段（winddown，初六到开学；暑假为最后 10 天）**。普通周末和小长假不算，不受影响。
+- **春节事件链**：腊月扫除、年货采买、贴春联、除夕年夜饭与守岁、初一拜年收压岁钱（200–600 元、50 元一档，真实进钱包）、初二陪爸妈、初三亲戚串门（高中），初五后收心。每个节点当天只发生一次，不拿 LLM 改写文案和金额。
+- **年夜饭和身体吃的是同一桌**：事件菜单和身体读到的「在家吃晚餐：年夜饭（具体菜名）」来自同一套菜单；家里买单不扣零花钱。大学自动降级成返乡/在家过年，不安排初三亲戚盘问。
+- **作息先还债再收心**：假期前期按身体同步来的睡眠债睡得久一点；接近开学按收心进度逐日往上学起床/入睡曲线拉回，开学前最后一晚回到约 **06:50**，而不是开学当天硬切。大学 23:30 断电上限照常。
 
 ### 学段与专业怎么定
 
@@ -141,12 +147,12 @@
 
 ## 配置参考
 
-配置节由 MaiBot 插件配置页生成。升级缺的新字段用新默认补上，原来的姓名、难度、LLM、作息等选择保留；`plugin.config_version` 只读，当前为 `1.1.0`。
+配置节由 MaiBot 插件配置页生成。升级缺的新字段用新默认补上，原来的姓名、难度、LLM、作息等选择保留；`plugin.config_version` 只读，当前为 `1.2.0`。
 
 
 | 节 | 关键字段与默认 | 说明 |
 | --- | --- | --- |
-| `[plugin]` | `config_version = "1.1.0"` | 配置结构版本，随宿主自动迁移。 |
+| `[plugin]` | `config_version = "1.2.0"` | 配置结构版本，随宿主自动迁移。 |
 | `[world]` | `enabled=true`、`student_name="麦麦"`、`difficulty="普通"`、`stage="自动"`、`grade=1`、`major=""`、`term="上学期"`、`seed=0`、`semester_start=""`、`allow_reset=true` | 学段、年级、专业是开局设定；`difficulty` 可选 `简单` / `普通` / `困难`，`stage` 可选 `自动` / `初中` / `高中` / `大学`，`term` 可选 `上学期` / `下学期`；`seed=0` 首次随机后固定；手动种子与开学日可复现。`allow_reset=false` 禁页面重开。 |
 | `[engine]` | `tick_seconds=60`、`catch_up_max_hours=12.0`、`compress_after_days=7`、`save_every_slots=4` | 推进节拍与离线补算，后台计时本身不耗模型调用。 |
 | `[rhythm]` | `llm_bedtime=true`、`decide_hour=20`、`school_bedtime="23:30"`、`home_bedtime="00:05"`、`home_sleep_hours=8.5`、`home_wake_earliest="07:00"`、`home_wake_latest="10:30"`、`evening_mode="自动"` | 高中旧版回家/晚自习与睡眠基线；`evening_mode` 可选 `自动` / `上晚自习` / `放学回家`。大学断电与各学段独立起床边界优先于更晚的设定。 |
@@ -155,6 +161,16 @@
 | `[voice]` | `proactive_enabled=true`、`daily_limit=6`、`adaptive_rhythm=true`、`start_hour=7`、`end_hour=22`、`quiet_in_class=true`、`share_threshold=0.55`、`min_gap_minutes=45`、`target_qq=""`、`planner_trigger=true`、`inject_hints=true`、`hint_interval_minutes=10` | 主动开口受时段、睡觉、每日上限与间隔约束；planner/replyer 注入会带学段角色口吻与文笔原则。 |
 | `[wake]` | `enabled=true`、`hold_minutes=10` | 指定私聊在睡着时来信可短暂吵醒，安静后回睡。 |
 | `[online]` | `enabled=true`、`use_host_tools=true`、`use_installed_plugins=true`、`external_enabled=false`、`api_base=""`、`api_key=""`、`api_key_env=""`、`model=""`、`timeout_seconds=8.0`、`cache_ttl_minutes=30`、`max_results=3` | 表达层资料增强，默认只走宿主 `web.search`；外部接口为可选兼容路径，失败退回本地。 |
+| `[photo]` | `enabled=false`、`daily_limit=2`、`min_gap_minutes=90`、`use_self_reference=true`、`selfie_chance=30` | 生活随拍联动麦麦绘图，默认关；回执不确定按原 request_id 恢复不重画。 |
+
+## 生活随拍（联动麦麦绘图）
+
+配置页打开 `[photo].enabled` 后（**默认关闭**），她在自由时间觉得眼前值得记录时，会通过「麦麦绘图」（`maimai-drawpic-plugin`）把画面画出来，由绘图插件直接发到你们的私聊：
+
+- **拍什么**：逛街天空、桌面一角、晚饭、窗外的雪，以及春节专池（春联福字、年夜饭清蒸鱼饺子、雪夜红灯笼、砂糖橘年货、春晚果盘、压岁红包）。年夜饭这类明确带场景标记的事件优先可拍，不必挤在自由时段。
+- **花多少钱、多密**：`daily_limit` 默认每天最多 **2** 张（可调 0–6），两张最短间隔 **90** 分钟；`selfie_chance` 默认 **30%** 自拍，开了 `use_self_reference` 且绘图插件已配自我参考图库时，自拍会挂她的形象图。
+- **回执丢了不重画**：如果提交时网络/超时导致回执不确定（`submission_unknown`），本插件只拿原 `request_id` 向绘图插件查结果（最多 5 次、45 分钟窗口），**绝不重新提交同一段 prompt**，找回已完成图也只补计一次每日张数；隔夜没查完的单子跨天也继续查。
+- **前提**：绘图插件已安装、配好绘图平台并打开它的联动总开关。未满足时本侧安静跳过，不影响她的生活推进。
 
 ## 主动说话与聊天注入
 
@@ -167,15 +183,6 @@
 - 人设仅只读；只学习活跃时段的小时计数；联网查询只发与主题相关的短查询，不把整份聊天记录或密钥拼进去。外搜密钥不写日志。
 - 插件不调用成人就业或高考真实压力模型，所谓成绩和名次只是模拟角色属性，不是对真实人的评价。
 - 无网络、无模型额度、无人设或宿主不支持相应能力时都有本地降级；不会因此卡住宿主其他插件。
-
-## 已知边界
-
-- 旧存档中的高中生不会自动变成大学生；切换需重开。显式指定学段/专业对新局生效，旧档始终保留本人进度。
-- 联网是生成时的参考，不会每小时真去店铺排队、读取实时菜价或把网帖当亲历；外部接口若只返回概括文本，实时性取决于该服务。
-- 大学断电默认封顶 23:30；她可以早点困得睁不开眼，但不会因为模型回复“今晚通宵”就跳过停电。周末同样执行。
-- `stage="自动"` 为防误判偏保守，人设写得含糊时从高中开始；要她上初中或大学，显式选 `[world].stage` 最可靠。
-- 旧高中名次/班级/干预面板与新三学段共用存档，但不会在非高中页面伪装成适用功能；存档 schema 仍为 1 是为兼容旧档，不代表旧高中数值模型适用于大学。
-- `use_installed_plugins` 仅对通过代码显式提供的搜索适配器有效，标准安装不会自行把任意第三方插件当检索工具。
 
 ## 作者与许可
 

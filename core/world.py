@@ -60,6 +60,12 @@ try:
     from ..sim import campus_runtime
 except ImportError:
     from sim import campus_runtime
+try:
+    from ..sim import holiday_life as holiday_life_mod
+    from . import calendar as calendar_mod
+except ImportError:  # pragma: no cover
+    from sim import holiday_life as holiday_life_mod
+    from core import calendar as calendar_mod
 from .engine import Engine, Hooks, TickResult
 from .models import LifeEvent, WorldState, now_iso
 
@@ -313,6 +319,27 @@ class WorldHooks(Hooks):
                     self.life_queue.extend(campus_events)
             except Exception as exc:  # noqa: BLE001
                 self.errors.append(f"on_slot/campus: {type(exc).__name__}: {exc}")
+            # 假期社交与春节链：真实 NPC（妈妈/同学）在初中/大学的在家假期也能触发
+            is_holiday_home = bool(
+                calendar_mod.holiday_name(today) and not in_school
+                and str(getattr(slot, "kind", "")) == clock.KIND_FREE
+                and slot_id not in SOCIAL_SLOT_BLOCK
+            )
+            if is_holiday_home:
+                try:
+                    extra.extend(relations.maybe_event(
+                        state, slot, subject, r, at_home=True, stage=stage, holiday=True,
+                    ) or [])
+                except Exception as exc:  # noqa: BLE001
+                    self.errors.append(f"on_slot/holiday_rel: {type(exc).__name__}: {exc}")
+            if holiday_life_mod is not None:
+                try:
+                    extra.extend(holiday_life_mod.on_slot(
+                        state, slot, rng_mod.rng_for(self.seed, str(slot.id), "holiday_cny"),
+                        day=today, stage=stage,
+                    ) or [])
+                except Exception as exc:  # noqa: BLE001
+                    self.errors.append(f"on_slot/holiday_cny: {type(exc).__name__}: {exc}")
             return extra
 
         # 今天用哪张表：上课日 / 在家的周末 / 周日返校。制度只管在校那一段。
@@ -362,7 +389,8 @@ class WorldHooks(Hooks):
             ("physiology", lambda: physiology.settle(state, slot, r, at_home=physiology_home)),
             ("rules", lambda: rules.check_slot(state, slot, r) if in_school else []),
             ("relations", lambda: relations.maybe_event(
-                state, slot, subject, r, at_home=not in_school) if social_ok else []),
+                state, slot, subject, r, at_home=not in_school,
+                holiday=bool(calendar_mod.holiday_name(today))) if social_ok else []),
         ):
             try:
                 extra.extend(func() or [])
@@ -409,6 +437,16 @@ class WorldHooks(Hooks):
                     extra.extend(klass_mod.cleaning_event(state, self._today(state), r) or [])
             except Exception as exc:  # noqa: BLE001
                 self.errors.append(f"on_slot/klass_special: {type(exc).__name__}: {exc}")
+
+        # 春节链与假期收心节点：直接进 extra，不进 LLM 重写队列，保证文案与金额不被改写
+        if holiday_life_mod is not None:
+            try:
+                extra.extend(holiday_life_mod.on_slot(
+                    state, slot, rng_mod.rng_for(self.seed, str(slot.id), "holiday_cny"),
+                    day=today, stage=stage,
+                ) or [])
+            except Exception as exc:  # noqa: BLE001
+                self.errors.append(f"on_slot/holiday_cny: {type(exc).__name__}: {exc}")
 
         # 不在学校：给这一格产出的事件打上「在家」标记。
         # 后面渲染话术、润色 prompt 都靠它把学校那套词（课间、教室、小卖部、

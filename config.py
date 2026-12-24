@@ -15,7 +15,7 @@ from pydantic import field_validator
 
 from maibot_sdk import Field, PluginConfigBase
 
-CONFIG_VERSION = "1.1.1"
+CONFIG_VERSION = "1.2.0"
 
 
 def setting(label: str, **kwargs):
@@ -518,6 +518,48 @@ class OnlineSection(PluginConfigBase):
     max_results: int = setting("最多保留几条", default=3, ge=1, le=5, description="留给叙事的资料上限。")
 
 
+class PhotoSection(PluginConfigBase):
+    """生活随拍：自由时间里想记录的时候，让绘图插件把「眼前一角」画出来发给你。"""
+
+    __ui_label__ = "拍照发图（联动绘图插件）"
+
+    enabled: bool = setting(
+        "生活随拍发给你",
+        default=False,
+        description="开了之后，她自由时间的随拍会用「麦麦绘图」插件的联动接口画出来，"
+                    "直接发进你们的私聊。默认关闭；需要那边装好绘图插件、配好绘图平台并"
+                    "打开联动总开关才生效。",
+    )
+    daily_limit: int = setting(
+        "一天最多拍几张",
+        default=2,
+        ge=0,
+        le=6,
+        description="每天随拍张数上限，0 表示一张都不拍。生图有成本，别开太大。",
+    )
+    min_gap_minutes: int = setting(
+        "两张照片至少隔多久（分钟）",
+        default=90,
+        ge=10,
+        le=480,
+        description="两次随拍的最短间隔，太密就像流水线。",
+    )
+    use_self_reference: bool = setting(
+        "自拍走自我形象",
+        default=True,
+        description="开着时，自拍类随拍会让绘图插件挂「自我参考图库」的形象图"
+                    "（需要先在绘图插件工作台上传形象图并开启自我参考）；"
+                    "没配好就只会画场景，不会报错打断生活。",
+    )
+    selfie_chance: int = setting(
+        "自拍占几张（百分比）",
+        default=30,
+        ge=0,
+        le=100,
+        description="随拍里自拍的大致比例，其余是天空、饭、桌面这些随手拍。",
+    )
+
+
 class MaiStudentConfig(PluginConfigBase):
     plugin: PluginSection = Field(default_factory=PluginSection)
     world: WorldSection = Field(default_factory=WorldSection)
@@ -528,3 +570,4 @@ class MaiStudentConfig(PluginConfigBase):
     llm: LLMSection = Field(default_factory=LLMSection)
     voice: VoiceSection = Field(default_factory=VoiceSection)
     wake: WakeSection = Field(default_factory=WakeSection)
+    photo: PhotoSection = Field(default_factory=PhotoSection)

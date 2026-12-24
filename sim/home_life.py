@@ -31,6 +31,11 @@ except ImportError:  # pragma: no cover - 单测以插件目录为根
     from sim import game_flavor, evolution as evolution_mod
 
 try:
+    from ..core import calendar as calendar_mod
+except ImportError:
+    from core import calendar as calendar_mod
+
+try:
     from . import student_flavor
 except ImportError:  # 插件目录作为 sys.path 根的单测
     try:
@@ -145,11 +150,55 @@ def _recent_texts(state: WorldState, limit: int = 14) -> set:
     return out
 
 
+#: 假期专属生活句池：(tags, periods, 文案)。贴春联类只在腊月廿八到初一前后进入候选。
+_HOLIDAY_LINES = (
+    (("home", "chores"), ("morning", "afternoon"), "跟妈妈一起把春联贴上了门框，浆糊抹多了往下滴，她拿报纸垫在底下接。"),
+    (("home", "chores"), ("morning", "afternoon"), "剪了张小福字贴在窗户玻璃上，揭下来重贴了两回，玻璃上留了一小块胶带印。"),
+    (("home", "hobby", "rest"), ("noon", "afternoon", "evening"), "窝在沙发上烤火，身上盖着毯子，手机玩没电了才挪到插座旁边接着躺。"),
+    (("home", "rest"), ("afternoon", "evening", "late"), "窗外风刮得呼呼响，屋里暖气烘得人发懒，她把脚缩进袖子管里看剧。"),
+    (("outdoors",), ("morning", "afternoon"), "跟家里去逛年货市场，摊位前挤得转不开身，回来拎着一兜砂糖橘和瓜子。"),
+    (("outdoors",), ("morning", "afternoon"), "约了同学出门逛街，从街头聊到街尾，在路边小摊上一人吃了一串糖葫芦。"),
+    (("outdoors",), ("afternoon",), "和死党约着去逛超市囤年货零食，推着购物车抢特价薯片，出来一人拎一个大袋子。"),
+    (("home", "chat"), ("noon", "afternoon", "evening"), "跟表弟在家抢最后一块排骨，用筷子打架，最后一人一半谁也不服谁。"),
+    (("home", "chat"), ("afternoon", "evening"), "家里小孩多，沙发被占满了，她抢了个靠垫垫在腰后，缩在角落剥砂糖橘。"),
+    (("hungry",), ("noon", "afternoon", "evening"), "从厨房橱柜里翻出过年囤的坚果和糖果，抓了一大把回房间，边嚼边玩手机。"),
+    (("chat",), ("evening", "late", "afternoon"), "同学群里在约年后哪天出来聚，消息刷得飞快，她插了几句话又去抢家族群红包了。"),
+)
+_CNY_WINDOW_TAGS = ("跟妈妈一起把春联贴上了门框，浆糊抹多了往下滴，她拿报纸垫在底下接。",
+                    "剪了张小福字贴在窗户玻璃上，揭下来重贴了两回，玻璃上留了一小块胶带印。")
+
+
+def _holiday_candidates(day_iso: str, period: str, tag: str, wanted: set) -> List[str]:
+    try:
+        from datetime import date as _d
+        day = _d.fromisoformat(str(day_iso)[:10])
+    except (TypeError, ValueError):
+        return []
+    if not calendar_mod.holiday_name(day):
+        return []
+    off = calendar_mod.cny_offset(day)
+    out: List[str] = []
+    for tags, periods, text in _HOLIDAY_LINES:
+        if text in _CNY_WINDOW_TAGS and (off is None or not (-2 <= off <= 0)):
+            continue
+        if period not in periods and "any" not in periods:
+            continue
+        if tag in tags or (set(tags) & wanted):
+            out.append(text)
+    return out
+
+
 def _pick_sentence(state: WorldState, decision: Any, period: str,
-                   r: random.Random, *, stage: str = "senior", place: str = "家") -> str:
+                   r: random.Random, *, stage: str = "senior", place: str = "家",
+                   day: str = "", home: bool = True) -> str:
     """按决定的活动种类取一句具体的话。同一件事不连着说两遍。"""
     used = _recent_texts(state)
     wanted = set(getattr(decision, "pool_tags", ()) or ())
+    tag = str(getattr(decision, "tag", "") or "")
+    if home and day:
+        h_pool = [t for t in _holiday_candidates(day, period, tag, wanted) if t not in used]
+        if h_pool and r.random() < 0.45:
+            return str(r.choice(h_pool))
     if student_flavor is not None:
         try:
             fresh = student_flavor.pick_idle_line(stage, tuple(wanted), period, place, r, used)
@@ -225,7 +274,8 @@ def generate(state: WorldState, slot: Any, r: random.Random,
 
     text = intent_mod.compose(decision, r) if decision.title else ""
     if not text:
-        text = _pick_sentence(state, decision, flavor_period, r, stage=stage, place=place)
+        text = _pick_sentence(state, decision, flavor_period, r, stage=stage, place=place,
+                              day=day, home=bool(home))
     problem = intent_mod.validate_activity(decision.tag, text, ctx)
     if problem:
         # 硬校验不通过：换成一句一定安全的话（发呆了事），活动标签也退回歇着

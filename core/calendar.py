@@ -51,6 +51,19 @@ _VACATIONS: Tuple[Dict[str, object], ...] = (
     {"name": "暑假", "month": 7, "day": 10, "days": 50},
 )
 
+#: 正月初一（农历新年，纯数据表；表外年份返回 None，不硬猜）
+_LUNAR_NEW_YEAR: Tuple[str, ...] = (
+    "2024-02-10", "2025-01-29", "2026-02-17", "2027-02-06",
+    "2028-01-26", "2029-02-13", "2030-02-03", "2031-01-23",
+    "2032-02-11", "2033-01-31", "2034-02-19", "2035-02-08",
+    "2036-01-28", "2037-02-15",
+)
+
+#: 假期三阶段：rest（含年前还睡债/中期漂移） / cny（除夕到初五） / winddown（初六起收心）
+HOLIDAY_REST = "rest"
+HOLIDAY_CNY = "cny"
+HOLIDAY_WINDDOWN = "winddown"
+
 #: 一学期六次大考：每月一次月考 + 期中 + 期末
 #: week 从 1 起；weekday 1=周一 … 7=周日；span 跨几天
 _EXAM_PLAN: Tuple[Dict[str, object], ...] = (
@@ -147,7 +160,13 @@ def _parse_iso(text: str) -> Optional[date]:
 
 # ---------------------------------------------------------------- 节假日
 
+def _as_date(d) -> date:
+    """同时容忍 date 与 datetime（上游 _bedtime_of 偶尔传 datetime 对象）。"""
+    return d.date() if isinstance(d, datetime) else d
+
+
 def holiday_name(d: date) -> Optional[str]:
+    d = _as_date(d)
     """这一天是什么假；不放假返回 None。"""
     for item in tuple(_FIXED_HOLIDAYS) + tuple(_VACATIONS):
         for year in (d.year - 1, d.year):
@@ -166,6 +185,76 @@ def outside_semester(d: date) -> bool:
     if d < start:
         return True
     return (d - start).days >= SEMESTER_WEEKS * 7
+
+
+def lunar_new_year(year: int) -> Optional[date]:
+    """某年的正月初一；不在表内返回 None。"""
+    prefix = "%04d-" % int(year)
+    for text in _LUNAR_NEW_YEAR:
+        if text.startswith(prefix):
+            return _parse_iso(text)
+    return None
+
+
+def cny_offset(d: date) -> Optional[int]:
+    d = _as_date(d)
+    """相对正月初一的天数偏移：除夕 -1、初一 0、初五 4、初六 5；离春节太远返回 None。"""
+    cny = lunar_new_year(d.year)
+    if cny is None:
+        return None
+    offset = (d - cny).days
+    if -20 <= offset <= 25:
+        return offset
+    return None
+
+
+def is_cny_eve(d: date) -> bool:
+    """是不是除夕。"""
+    return cny_offset(d) == -1
+
+
+def holiday_phase(d: date) -> Optional[str]:
+    d = _as_date(d)
+    """假期三阶段：rest / cny / winddown；非寒暑假（含普通周末、法定节假日）返回 None。
+
+    寒假以除夕划 cny 起点、初六划 winddown 起点（「初五后收心」）；暑假没有春节，
+    最后 10 天算 winddown，前面都是 rest。收心拉多少天看 winddown 实际长度线性插值，
+    不要求每年固定天数。
+    """
+    name = holiday_name(d)
+    if name == "寒假":
+        begin = date(d.year, 1, 25)
+        end = begin + timedelta(days=35)
+        cny = lunar_new_year(d.year)
+        if cny is not None:
+            cny_start = cny - timedelta(days=1)
+            wind_start = cny + timedelta(days=5)
+            if wind_start < begin:
+                wind_start = begin
+            if d >= wind_start:
+                return HOLIDAY_WINDDOWN
+            if d >= cny_start:
+                return HOLIDAY_CNY
+        return HOLIDAY_REST if begin <= d < end else None
+    if name == "暑假":
+        begin = date(d.year, 7, 10)
+        end = begin + timedelta(days=50)
+        wind_start = end - timedelta(days=10)
+        if d >= wind_start:
+            return HOLIDAY_WINDDOWN
+        return HOLIDAY_REST
+    return None
+
+
+def next_school_day(d: date, cfg: Any = None) -> date:
+    d = _as_date(d)
+    """d 之后的第一个教学日（给收心作息当终点锚点，不是拿普通周末硬凑）。"""
+    cur = d + timedelta(days=1)
+    for _ in range(45):
+        if is_school_day(cur, cfg):
+            return cur
+        cur += timedelta(days=1)
+    return d + timedelta(days=1)
 
 
 # ---------------------------------------------------------------- 教学日
@@ -357,7 +446,9 @@ __all__ = [
     "STAGE_HOLIDAY", "STAGE_EXAM", "difficulty_of", "autumn_start",
     "spring_start", "semester_start_for", "next_semester_start", "week_of",
     "holiday_name", "outside_semester", "is_school_day", "saturday_makeup",
-    "day_plan_kind", "exam_dates", "is_exam_day", "exam_name", "next_exam",
+    "day_plan_kind", "lunar_new_year", "cny_offset", "is_cny_eve", "holiday_phase",
+    "next_school_day", "HOLIDAY_REST", "HOLIDAY_CNY", "HOLIDAY_WINDDOWN",
+    "exam_dates", "is_exam_day", "exam_name", "next_exam",
     "days_until_exam", "exam_days_in_week", "stage_of", "career_date",
     "semester_label", "advance_day",
 ]

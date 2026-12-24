@@ -560,6 +560,9 @@ def _summary(state: Any, day: date, slot: Any, plan: str, difficulty: str,
         return "%s课" % subject
 
     if kind == clock.KIND_MEAL:
+        if meals_mod.cny_dinner_match(slot, day):
+            feast = meals_mod.cny_feast_plan(state, slot, day=day)
+            return "在家吃晚餐：%s" % feast["name"]
         meal = _meal_key(slot)
         dish = _pick(r, _MEAL_DISH[meal])
         where = "在家" if at_home else "食堂"

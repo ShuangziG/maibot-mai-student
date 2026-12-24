@@ -460,9 +460,13 @@ def _meal(state: WorldState, slot: Any, r: Any,
         "cost": cost, "money_left": n.money, "meal": meal, "poor": poor,
         "writeback": True, "venue": venue, "defect": defect, "canteen": canteen,
         "recommendation": preferred or None, "followed_recommendation": followed,
+        "cny_feast": bool(plan.get("cny_feast")),
     }
+    if plan.get("cny_feast"):
+        meta["photo_scene"] = "holiday"
+    meal_tags = ["身体", "吃饭", taste, venue] + (["年夜饭"] if plan.get("cny_feast") else [])
     events = [_event(state, _slot_id(slot), "身体", text, valence,
-                     ["身体", "吃饭", taste, venue], meta, 1.0)]
+                     meal_tags, meta, 1.2 if plan.get("cny_feast") else 1.0)]
 
     # —— 例行吃药：只执行外部医嘱（麦麦身体经 set_medication 下达）——
     # 挂在三餐上。吃什么药、吃多久都照 plan 来，疗效不在这里算；

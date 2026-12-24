@@ -4,6 +4,38 @@
 > 功能与配置说明见 [README](README.md)；版本号遵循只加字段、不删旧字段的兼容原则，存档 `schema_version` 仍为 `1`。
 
 
+## v1.2.0（2026-12-24）
+
+插件 ID 保持 **`maibot-mai-student`**（跨仓库联动按这个 ID 调用，不改回旧 ID）。本版收纳「假期变成有形状的日子」P1 四项、随拍联动收尾（原键恢复 + 假期词池）和轻量假期短句池；**寒假作业状态机、休学/复学/辍学不进本版**。版本号、`CONFIG_VERSION` 统一到 **1.2.0**，存档 `schema_version` 仍为 `1`。
+
+### 假期变成有形状的日子
+
+- **假期三阶段**：`holiday_phase(d)` 把寒暑假拆成 `rest`（普通假期）→ `cny`（除夕到初五，仅寒假）→ `winddown`（初六到假期结束；暑假取最后 10 天）。正月初一用 2024–2037 年小数据表（`lunar_new_year`），表外年份不乱推，不为此引入农历算法依赖。普通周末和清明/国庆等法定小长假不触发三阶段。
+- **春节事件链**（新文件 `sim/holiday_life.py`）：除夕前贴春联、大扫除、办年货 → 除夕年夜饭 + 19:00 起守岁 → 初一拜年领压岁钱 → 初二走亲戚/在家陪爸妈 → 初三亲戚盘问（仅初高中）→ 初五后收心。每个节点同一天只发一次，直接进事件流（不走 LLM 改写文案和金额），白天事件落在 08:00–22:00 的非零时段。
+- **压岁钱进真实钱包**：拜年红包 **200–600 元、按 50 元一档**随种子与年份固定，直接加进 `needs.money` 并记进 `meta.hongbao`（不走会被 `EVENT_EFFECT_SCALE` 0.4 缩放的 `meta.money`）。大学档自动降级为「返乡/在家陪爸妈过年」，不排初三亲戚盘问，也不拿期末成绩数落人。
+- **年夜饭和身体吃同一桌菜**：`meals.py` 固定 3 套年夜饭菜单（水饺、清蒸鲈鱼/鱼、排骨/牛腩、虾/鸡、青菜等），家里买单 `price=0`；`life_state` 晚餐摘要写「在家吃晚餐：年夜饭（具体菜名）」，身体按 `晚餐` 关键词正常识别，事件文案与身体读到的摘要菜名一致。平时日子照常，不误伤普通晚餐。
+- **收心作息**：`core/rhythm.py` 直接读 `needs.sleep_debt`（已由身体同步，单位小时），rest 期睡到自然醒时长随睡眠债还款（时长上限 11h、起床 ceiling 最多放宽 45 分钟，仍受 11:30 硬顶），第 14 天后入睡逐步后漂（每天 +3 分钟、上限 +55 分钟）；cny 期再放宽 +10 分钟；winddown 从 `wind_start` 到开学前最后一晚线性插值往上学曲线拉回，最后期限末晚对齐上学起床基线 **06:50**。大学假期 23:30 入睡上限不破。
+
+### 假期社交与短句池
+
+- **假期在家社交**：假期在家妈妈权重额外 +1.1（更常在跟前），`班长` 可进假期社交池，同学/班长线下权重 ×0.60（以低频微信为主）；高中周末在家原本已通的社交保持不动。
+- **在家对白不串学校段子**：`at_home` 且非妈妈的对白优先取 `home_texts`，修掉大学朋辈假期在家抽到食堂/图书馆/宿舍段子的场景错位。
+- **假期句池**：`home_life.py` 新增 11 组居家假期句（贴春联/小福字只在腊月廿九到初一窗口出现，其余为烤火看剧、逛年货市场、约同学逛街吃糖葫芦、超市囤零食、跟表弟抢排骨、翻年货糖果、年后聚会等），假期在家 45% 概率抽取并避开近期重复；高中 `outdoors` 池补 3 句逛街/约同学句。全部通过 `validate_activity` 与 `SCHOOL_WORDS` 检查。
+
+### 生活随拍收尾（联动麦麦绘图）
+
+- **假期画面词池**：`drawing_bridge.py` 新增 `_SCENES["holiday"]`（春联福字、年夜饭清蒸鱼饺子、窗外飘雪红灯笼、砂糖橘瓜子年货袋、果盘春晚、压岁红包）；事件带显式 `meta.photo_scene`（如年夜饭 `holiday`）优先识别、不要求 `free_time`，假期自由事件按文本哈希确定性约 1/3 映射到 `holiday` 场景。
+- **原键 `recover()` 恢复，绝不换键重画**：提交返回 `submission_unknown`（回执不确定）时按原 `request_id` 调 `DrawingClient.recover()`。最多尝试 **5 次**、窗口 **45 分钟**、每次间隔 **150 秒**（60 秒首查）；只有查到终态（`done`）且当天未计过才补计一次 `count`，不重复扣每日额度。同一个 `request_id` 同时只跑一个恢复任务，重载时随 `_tasks` 一起取消并落盘。
+- **账本跨天保留**：跨天只清 `date/count`，不再清空 `recent`（保留隔夜未确认单，裁剪长度到 20 条），账本日期在开启随拍时始终对齐当天。
+
+### 配置与验证
+
+- 新增 `[photo]` 配置节（`enabled=false` 默认关、`daily_limit=2`、`min_gap_minutes=90`、`use_self_reference=true`、`selfie_chance=30`），升级旧 `config.toml` 自动补新字段，旧值不动。`max_version` 保持远端 `1.5.99`（兼容 MaiBot 1.5.x）。
+- 新增 `tests/test_holiday_v120.py` 与 `tests/test_photo_bridge.py`（覆盖春节链三学段/时间窗/去重/确定性 38 天字节一致、年夜饭三处口径一致、睡眠债与收心曲线、假期社交与句池校验、原键 recover 分支与恢复次数/额度/跨天账本）。
+- 全量 **968 项测试通过**（顺手修了 `test_activity_rhythm.py` 写死 `CONFIG_VERSION == "1.1.0"` 的基线漏改断言）；`tools/verify-plugin.ps1` 静态自检 **ALL GREEN**。
+- **本机真机部署验证（2026-12-24 完成）**：本机运行目录已迁移为 `plugins/maibot-mai-student`（v1.2.0，`id=maibot-mai-student`），存档复制到 `data/plugins/maibot-mai-student` 后由新插件正常接续读写，旧数据目录停写、原配置项（`stage`、`target_qq` 等）完整保留；本机身体插件两处 `STUDENT_PLUGIN_ID` 同步指向 `maibot-mai-student` 后日志确认「联动已接上：引擎=student 插件=maibot-mai-student」，反向 `body_sensation` 读取也在线；`on_config_update` 配置热重载验证通过（自动重置 `_photo_probe_done` 探测缓存）。
+- **随拍真机边界（待配绘图平台后验出图）**：本机 `maimai-drawpic-plugin`（2.58.0）联动开关 `integration_api_enabled=true` 且 `drawpic_models` RPC 可达，但 `platforms.json` 中 `providers=[]`（未添加任何绘图平台/密钥），故 `available()` 正确返回 False，插件日志「绘图插件不可用或联动开关未开，生活随拍停用」安全降级、不影响生活推进；验证后 `[photo]` 已恢复默认（`enabled=false`、`selfie_chance=30`、`min_gap_minutes=90`）。在绘图插件里配好绘图平台后，在配置页打开 `[photo].enabled` 即可继续真机出图与 `recover()` 实收验证。文字+配图走 planner 协同仍未做。
+
 ## v1.1.1（2026-12-21）
 
 - 兼容新版maibot 1.5.0
