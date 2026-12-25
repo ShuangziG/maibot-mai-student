@@ -211,3 +211,15 @@ def test_intent_card_uses_natural_heading_and_subtitle():
     assert '空闲时想做的事，以及最近更愿意做的事' in html
     assert '她自己在过的时间' not in html
     assert '她自己想在空闲的时候做的事' not in html
+
+
+def test_intent_card_shows_estimated_total_segments_and_target_minutes():
+    thread = {'title': '那个没拼完的模型', 'tag': 'hobby', 'segments': 2, 'est_segments': 6,
+              'minutes': 165, 'target_minutes': 420, 'progress': 0.41}
+    html = render_intent([{'ui': {'intent': {'thread': thread}}}])[0]
+    assert '第 2 段 / 预计共 6 段' in html and '累计 165 / 约 420 分钟' in html
+
+    legacy = {'title': '那个没拼完的模型', 'tag': 'hobby', 'segments': 2,
+              'minutes': 165, 'progress': 0.41}
+    html = render_intent([{'ui': {'intent': {'thread': legacy}}}])[0]
+    assert '已经第 2 段' in html and '累计 165 分钟' in html

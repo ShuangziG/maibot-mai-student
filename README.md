@@ -117,6 +117,7 @@
 - 中学走读生放学在家时，早餐多在家；午晚手头宽裕且合意可以去校外小店，预算紧就老实吃食堂便宜套餐或家常饭。住宿生仍在校内，不会被当成走读生随意出校。
 - **大学**：食堂比中学丰富得多，有基础套餐、自选、小炒、地方或特色窗口，价位分层。能出现刚出锅的酸菜鱼、水煮肉片、麻辣香锅、螺蛳粉、烤肉饭等，也可选校外小店或自己弄吃的；是否挑某档仍看预算与场合。
 - 钱按每三十天发放的固定生活费、余额和本顿实价扣减，显示的价格不会超过余额。穷不是文案标签，会改变可选项。
+- **零花钱不够会开口，转账真进钱包**：余额低于阈值（默认 **120 元**）时按主动发言门槛向你开口要钱（两次至少隔 **20 小时**）；你在目标私聊说「给你转50」「发个红包66」这类明确送钱的话会直接加进零花钱（单笔 **1–2000 元**，严格防误收，只在她要过钱后 4 小时内认 10 元起的纯数字回应，同消息/同文案去重）。问外食后没回时的轻催也改为模型现场说话，只有模型不可用才用兜底句；你报的菜名审核通过后会立即结算这顿并把真菜名同步给身体。
 
 ## 生活气息从哪里来
 
@@ -147,30 +148,31 @@
 
 ## 配置参考
 
-配置节由 MaiBot 插件配置页生成。升级缺的新字段用新默认补上，原来的姓名、难度、LLM、作息等选择保留；`plugin.config_version` 只读，当前为 `1.2.0`。
+配置节由 MaiBot 插件配置页生成。升级缺的新字段用新默认补上，原来的姓名、难度、LLM、作息等选择保留；`plugin.config_version` 只读，当前为 `1.3.0`。
 
 
 | 节 | 关键字段与默认 | 说明 |
 | --- | --- | --- |
-| `[plugin]` | `config_version = "1.2.0"` | 配置结构版本，随宿主自动迁移。 |
+| `[plugin]` | `config_version = "1.3.0"` | 配置结构版本，随宿主自动迁移。 |
 | `[world]` | `enabled=true`、`student_name="麦麦"`、`difficulty="普通"`、`stage="自动"`、`grade=1`、`major=""`、`term="上学期"`、`seed=0`、`semester_start=""`、`allow_reset=true` | 学段、年级、专业是开局设定；`difficulty` 可选 `简单` / `普通` / `困难`，`stage` 可选 `自动` / `初中` / `高中` / `大学`，`term` 可选 `上学期` / `下学期`；`seed=0` 首次随机后固定；手动种子与开学日可复现。`allow_reset=false` 禁页面重开。 |
 | `[engine]` | `tick_seconds=60`、`catch_up_max_hours=12.0`、`compress_after_days=7`、`save_every_slots=4` | 推进节拍与离线补算，后台计时本身不耗模型调用。 |
 | `[rhythm]` | `llm_bedtime=true`、`decide_hour=20`、`school_bedtime="23:30"`、`home_bedtime="00:05"`、`home_sleep_hours=8.5`、`home_wake_earliest="07:00"`、`home_wake_latest="10:30"`、`evening_mode="自动"` | 高中旧版回家/晚自习与睡眠基线；`evening_mode` 可选 `自动` / `上晚自习` / `放学回家`。大学断电与各学段独立起床边界优先于更晚的设定。 |
 | `[llm]` | `enabled=true`、`rich_mode=true`、`narrative_task="规划器（planner）"`、`polish_task="工具（utils）"`、`all_utils=false`、`daily_limit=40`、`timeout_seconds=20.0` | 丰富模式交给模型写；限额耗尽、超时、关闭时回退模板。模型调用现在附带文笔约束、可用人设与联网参考。 |
 | `[body]` | `enabled=true`、`write_back=true`、`inertia=0.2`、`refresh_seconds=180` | 与麦麦身体插件交换作息/饥饿/疲劳等状态；没装时本地维护一套。 |
-| `[voice]` | `proactive_enabled=true`、`daily_limit=6`、`adaptive_rhythm=true`、`start_hour=7`、`end_hour=22`、`quiet_in_class=true`、`share_threshold=0.55`、`min_gap_minutes=45`、`target_qq=""`、`planner_trigger=true`、`inject_hints=true`、`hint_interval_minutes=10` | 主动开口受时段、睡觉、每日上限与间隔约束；planner/replyer 注入会带学段角色口吻与文笔原则。 |
+| `[voice]` | `proactive_enabled=true`、`daily_limit=6`、`adaptive_rhythm=true`、`start_hour=7`、`end_hour=22`、`quiet_in_class=true`、`share_threshold=0.55`、`min_gap_minutes=45`、`target_qq=""`、`planner_trigger=true`、`inject_hints=true`、`hint_interval_minutes=10`、`money_ask_enabled=true`、`money_ask_threshold=120.0`、`money_ask_cooldown_hours=20.0`、`money_gift_enabled=true` | 主动开口受时段、睡觉、每日上限与间隔约束；planner/replyer 注入会带学段角色口吻与文笔原则。`money_*` 四项分别管缺钱开口开关、开口余额阈值（10–1000）、两次开口最小间隔小时（2–168）和收用户转账开关。 |
 | `[wake]` | `enabled=true`、`hold_minutes=10` | 指定私聊在睡着时来信可短暂吵醒，安静后回睡。 |
 | `[online]` | `enabled=true`、`use_host_tools=true`、`use_installed_plugins=true`、`external_enabled=false`、`api_base=""`、`api_key=""`、`api_key_env=""`、`model=""`、`timeout_seconds=8.0`、`cache_ttl_minutes=30`、`max_results=3` | 表达层资料增强，默认只走宿主 `web.search`；外部接口为可选兼容路径，失败退回本地。 |
-| `[photo]` | `enabled=false`、`daily_limit=2`、`min_gap_minutes=90`、`use_self_reference=true`、`selfie_chance=30` | 生活随拍联动麦麦绘图，默认关；回执不确定按原 request_id 恢复不重画。 |
+| `[photo]` | `enabled=false`、`daily_limit=2`、`min_gap_minutes=90`、`use_self_reference=true`、`selfie_chance=30` | 生活随拍（planner 协同）：把「想拍张照」的趋势递给 planner，由 planner 用麦麦绘图 `draw` 工具画出来并配话，默认关。 |
 
-## 生活随拍（联动麦麦绘图）
+## 生活随拍（联动麦麦绘图 · planner 协同）
 
-配置页打开 `[photo].enabled` 后（**默认关闭**），她在自由时间觉得眼前值得记录时，会通过「麦麦绘图」（`maimai-drawpic-plugin`）把画面画出来，由绘图插件直接发到你们的私聊：
+配置页打开 `[photo].enabled` 后（**默认关闭**），她在自由时间觉得眼前值得记录时，会产生一股「想拍张照给你看看」的趋势，走和普通主动开口完全相同的 planner 通道（`maisaka.proactive.trigger`）交给麦麦自己判断：
 
-- **拍什么**：逛街天空、桌面一角、晚饭、窗外的雪，以及春节专池（春联福字、年夜饭清蒸鱼饺子、雪夜红灯笼、砂糖橘年货、春晚果盘、压岁红包）。年夜饭这类明确带场景标记的事件优先可拍，不必挤在自由时段。
-- **花多少钱、多密**：`daily_limit` 默认每天最多 **2** 张（可调 0–6），两张最短间隔 **90** 分钟；`selfie_chance` 默认 **30%** 自拍，开了 `use_self_reference` 且绘图插件已配自我参考图库时，自拍会挂她的形象图。
-- **回执丢了不重画**：如果提交时网络/超时导致回执不确定（`submission_unknown`），本插件只拿原 `request_id` 向绘图插件查结果（最多 5 次、45 分钟窗口），**绝不重新提交同一段 prompt**，找回已完成图也只补计一次每日张数；隔夜没查完的单子跨天也继续查。
-- **前提**：绘图插件已安装、配好绘图平台并打开它的联动总开关。未满足时本侧安静跳过，不影响她的生活推进。
+- **图和话一起走 planner**：不再由学生插件带 `stream_id` 后台直发裸图。planner 接到趋势后自己决定要不要分享；想画就调用麦麦绘图自带的聊天工具 `draw` 把这一幕画出来发到当前会话，并自然配上她想说的话。planner 没接这个趋势时宁可不说，**不会退回固定文案谎称「给你拍了张照」**。
+- **守同一套门槛**：随拍和其他主动开口一样先过 `voice.proactive_enabled`、作息/睡觉/课堂免打扰、每日发言额度与尝试间隔。`planner_trigger=false` 或宿主没有 `proactive.trigger` 通道时不产生随拍冲动。
+- **拍什么、画面更贴**：逛街天空、晚饭、她正在弄的爱好、书桌上的习题，以及春节专池（春联福字、年夜饭、雪夜红灯笼、年货、压岁红包）。画面描述按事件关键词匹配（看新闻不会再抽成游戏屏幕），交给 planner 作参考，不再硬截 24 个字拼模板。
+- **多密**：`daily_limit` 默认每天最多向 planner 递 **2** 次随拍趋势（0–6），两次趋势递交最短间隔 **90** 分钟（重启后从账本恢复间隔）；同一天同一件事不重复递。`selfie_chance` 默认 **30%** 自拍，开了 `use_self_reference` 时自拍趋势会提醒 planner 开启自我参考（需绘图插件工作台已配自我参考图库并开启自我参考）。
+- **前提**：绘图插件（`maimai-drawpic-plugin`）已安装、配好绘图平台、在对话里可用聊天工具 `draw`，且学生插件 `voice.planner_trigger=true`。未满足时本侧安静跳过，不影响她的生活推进。planner 权衡后决定不画是正常结果（纯趋势不保证每次必出图）。
 
 ## 主动说话与聊天注入
 

@@ -788,6 +788,7 @@ def build_life_state(state: Any, now: Optional[datetime] = None,
             current = _describe(state, day, slot, plan, difficulty, cfg)
             current["start"] = str(getattr(slot, "start", ""))
             current["end"] = str(getattr(slot, "end", ""))
+            current = _align_meal_current(state, day, slot, current, moment=moment, slots=slots)
             sleep_phase = ""
             sleep_until = _sleep_until(state, moment, day, slot, cfg)
 
@@ -803,6 +804,127 @@ def build_life_state(state: Any, now: Optional[datetime] = None,
         }
     except Exception:  # noqa: BLE001 - 轮询路径绝不把异常抛给宿主
         return _blank(moment)
+
+
+#: 提前结算若贴着原饭段末尾完成，跨出 slot_end 后仍继续向身体报这顿 meal 的补偿窗口（秒）。
+#: 窗口内 summary/start/end 与原饭段内完全一致，身体按去重键只触发一次。
+_EARLY_COMPENSATE_SECONDS = 15 * 60.0
+
+
+def _early_settled_ts(raw: Any) -> Optional[float]:
+    try:
+        return datetime.fromisoformat(str(raw or "").strip()).timestamp()
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def _canteen_summary_for(state: Any, day_s: str, sid: str, settled_ts: Optional[float]) -> tuple:
+    """从 recent 找这顿提前结算留下的真实菜名与场所，拼身体认得的 summary。"""
+    best = None
+    best_diff = None
+    for row in reversed(list(getattr(state, "recent", None) or [])):
+        if not isinstance(row, dict) or str(row.get("at") or "")[:10] != day_s:
+            continue
+        meta = row.get("meta")
+        if not isinstance(meta, dict) or not isinstance(meta.get("canteen"), dict):
+            continue
+        row_slot = str(row.get("slot") or "")
+        meta_sid = str(meta.get("slot_id") or meta["canteen"].get("slot_id") or "")
+        if row_slot == sid or meta_sid == sid:
+            best = row
+            break
+        if settled_ts is not None:
+            try:
+                ev_ts = datetime.fromisoformat(str(row.get("at"))).timestamp()
+            except (ValueError, TypeError, OverflowError):
+                continue
+            diff = abs(ev_ts - settled_ts)
+            if diff <= 1200 and (best_diff is None or diff < best_diff):
+                best, best_diff = row, diff
+    if not best:
+        return None, ""
+    canteen = best["meta"]["canteen"]
+    dish = str(canteen.get("dish") or best["meta"].get("menu") or "").strip()
+    if not dish:
+        return None, ""
+    label = _MEAL_LABEL.get(sid, "这一顿")
+    venue = str(canteen.get("venue") or best["meta"].get("venue") or "").strip()
+    if venue == "家":
+        summary = "在家吃%s：%s" % (label, dish)
+    elif venue == "食堂":
+        summary = "在食堂吃%s：%s" % (label, dish)
+    else:
+        summary = "在校外小店吃%s：%s" % (label, dish)
+    return summary, dish
+
+
+def _align_meal_current(state: Any, day: date, slot: Any, current: Dict[str, Any],
+                        *, moment: Optional[datetime] = None, slots: Any = None) -> Dict[str, Any]:
+    """外食商量过的那一顿：商量期间不提前报 meal（免得身体先按随机假菜吃一遍）；
+    提前结算完成后，在原饭段内以及紧贴饭段末尾的补偿窗口内，把 current 对齐到真实菜名
+    （summary 与 start/end 恒定，身体去重键不变、只触发一次，且跨 slot_end 轮询也不漏吃）。
+    普通没商量的餐完全走原 _describe 逻辑。
+    """
+    evo = getattr(state, "evolution", None)
+    if not isinstance(evo, dict):
+        return current
+    day_s = day.isoformat()
+    sid = str(getattr(slot, "id", "") or "")
+    box = evo.get("meal_dialogue")
+    pend = box.get("pending") if isinstance(box, dict) else None
+    if (str(getattr(slot, "kind", "") or "") == clock.KIND_MEAL and isinstance(pend, dict)
+            and str(pend.get("slot_id") or "") == sid and str(pend.get("day") or "") == day_s):
+        out = dict(current)
+        out["kind"] = "break"
+        out["summary"] = "正在商量这一顿的安排"
+        return out
+
+    early = evo.get("early_meal_slots")
+    if not isinstance(early, dict):
+        return current
+    slot_kind = str(getattr(slot, "kind", "") or "")
+    cur_key = "%s|%s" % (day_s, sid)
+    chosen_sid = ""
+    settled_ts = None
+    if slot_kind == clock.KIND_MEAL and cur_key in early:
+        # 还在原饭段内：只要是自己这顿的 early，就稳定报 meal 到饭段结束
+        chosen_sid = sid
+        settled_ts = _early_settled_ts(early.get(cur_key))
+    elif slot_kind != clock.KIND_MEAL and moment is not None:
+        # 刚跨出原饭段（比如贴着 slot_end 才结算完）：在补偿窗口内补报，且不覆盖任何正常 meal
+        now_ts = moment.timestamp()
+        best_ts = None
+        for k, raw_ts in early.items():
+            k_s = str(k)
+            if not k_s.startswith(day_s + "|"):
+                continue
+            ts = _early_settled_ts(raw_ts)
+            if ts is None or not (-60.0 <= now_ts - ts <= _EARLY_COMPENSATE_SECONDS):
+                continue
+            if best_ts is None or ts > best_ts:
+                best_ts, chosen_sid = ts, k_s.split("|", 1)[1]
+                settled_ts = ts
+        if not chosen_sid:
+            return current
+    else:
+        # 当前是另一顿正常 meal，绝不拿旧 early 盖它
+        return current
+
+    summary, _dish = _canteen_summary_for(state, day_s, chosen_sid, settled_ts)
+    if not summary:
+        return current
+    out = dict(current)
+    out["kind"] = "meal"
+    out["summary"] = summary
+    # start/end 固定用被结算那顿原 slot 的值，保证跨 slot 前后去重键不变
+    for s in list(slots or []):
+        if str(getattr(s, "id", "") or "") == chosen_sid:
+            st_s = str(getattr(s, "start", "") or "")
+            en_s = str(getattr(s, "end", "") or "")
+            if st_s and en_s:
+                out["start"], out["end"] = st_s, en_s
+            break
+    return out
 
 
 def _next_plan(state: Any, day: date, slot: Any, cfg: Any = None) -> Optional[Dict[str, Any]]:

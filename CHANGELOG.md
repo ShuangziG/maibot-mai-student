@@ -4,6 +4,62 @@
 > 功能与配置说明见 [README](README.md)；版本号遵循只加字段、不删旧字段的兼容原则，存档 `schema_version` 仍为 `1`。
 
 
+## v1.3.0（2026-12-26）
+
+插件 ID 保持 **`maibot-mai-student`**。本版是 GitHub 正式版 **v1.2.0** 之后的下一个版本，从 v1.2.0 直接升级即可。主要变化：① 零花钱能主动开口要、用户转账能真进钱包；② 外食催问改为模型现场说话、你报的菜名立即结算并让身体吃到真菜；③ 「她空闲时的小打算」卡片显示预计总段数与目标分钟、看新闻不再一拖好几天、待办去重；④ review 复核确认的 5 个意图/愿望/分享问题全修；⑤ **生活随拍重做（方案 B · planner 协同）**，不再只收到一张孤零零的裸图。版本号与 `CONFIG_VERSION` 统一为 **1.3.0**，存档 `schema_version` 仍为 `1`。**配置字段兼容**：`[voice]` 新增 4 个零花钱配置项（旧配置自动补默认值），**没有删除或改名任何旧配置字段**，`[photo]` 五个字段名和默认值原样保留（只更新配置页文案）。
+
+### 生活随拍改走 planner（方案 B）
+
+- **不再后台直发裸图**：废弃原先把 `stream_id` 传给绘图插件、由它生成完直接 `ctx.send.image` 丢进私聊的链路（那条链路到 v1.2.0 为止都没做文字配图协同，且默认不同步进会话历史，导致图发出去后麦麦后续对话里根本不知道发过它）。现在 `_tick_once` 不再单独跑 `_maybe_send_photo` 发图，而是把「刚碰到值得记录的一角，想拍张照给 TA 看」做成一股趋势并入 `_maybe_speak` 的冲动池（与同一条普通 `event` 冲动合并，不自我竞争），经 `ctx.maisaka.proactive.trigger`（`intent="share"`）递给 planner。
+- **图和话由 planner 一起办**：趋势里带上贴合当下事件的具体画面描述，并提示 planner：想把这一幕画给 TA 看就调用麦麦绘图自带的聊天工具 `draw`（由绘图插件投递到当前会话），再自然配一句想说的话；自拍趋势在 `use_self_reference=true` 时提醒 planner 按 draw 工具参数开启自我参考（`self_reference="required"`）。
+- **绝不发「嘴上说拍了照但没图」的假兜底**：photo 冲动只走 planner。planner 没接、触发返回失败、`planner_trigger=False` 或宿主没有 `proactive.trigger` 时，宁可这轮不说，也**不会**退回固定文案直发文字谎称发了照片（`voice/share.fallback` 对 `photo` 明确返回空串）。学生侧也不再拿图片字节、不新增 `send.image` 权限。
+- **守同一套免打扰与门槛**：因为并入 `_maybe_speak`，随拍现在先过 `voice.proactive_enabled` 和 `share.gate`（睡觉/上课/深夜限制/每日发言额度/最短开口间隔）。修掉了旧直发「关掉主动发言总开关、深夜 23:30 照样发图」的实测漏洞（新测试锁死这两种场景 0 触发）。
+- **配额、间隔与同日去重**：沿用 `photo_ledger`（`state.evolution["photo_ledger"]`）记当天已向 planner 递出的随拍趋势次数与最近画面；受 `daily_limit`（默认 2，指每天最多递出的随拍趋势次数，planner 权衡后不画也会计一次递出）和 `min_gap_minutes`（默认 90 分钟，重启后从账本恢复间隔）约束；同一天同一条原始事件不再重复递。旧版遗留的 `submission_unknown` 账本行不再触发后台 recover 协程。`interfaces/drawing_bridge.py` 已删除 `submit_photo` / `recover_photo` 直发封装（vendored `DrawingClient` 原样保留不动）。
+- **画面更贴、不再乱抽硬截**：`_SCENES["hobby"]` 清掉「写作业写到一半的桌面」「游戏打到一半的屏幕」这种串池项；`build_prompt` 先按事件关键词挑具体场景（看新闻→手机新闻页、拼模型→零件剪钳、画画→画纸彩铅、补作业→台灯习题册等独立 `study` 池），`text` 用 `_excerpt` 在标点处收尾、不再硬切 24 字拼「和她刚……有关的一角」病句，也不再消费全局 `random` 状态；`use_self_reference=False` 时不会再因抽中自拍空丢一次机会。
+- **探测不永久卡死、自拍参数位置准确**：`drawing_bridge.available` 探测结果只短时缓存（可用 **5 分钟**、不可用 **2 分钟**后自动重试，配置热更新立即清缓存），避免开机时绘图插件尚未就绪或后来才配好模型/联动 API 时负结果被缓存一整局；自拍趋势的 `self_reference="required"` 明确提示放进 `draw` 的 `reference_options` 参数（`draw` schema 为 `additionalProperties: False`，放顶层会被拒），需绘图插件开启自我参考后生效（未开启时 draw 自动按 `off` 处理）。
+
+### review 复核问题修复（5 项全修）
+
+1. **线程 ID 撞号误并**：原 `_new_thread_id` 用 `len(threads(state)) + 1` 做尾号，同一线程完成删行后尾号回退，新线程分到旧 ID，`settle` 按 ID 命中别的旧线程并覆盖它的进度/时长甚至把旧线程误标完成删掉。现改为账本里**单调递增的 `thread_seq`** 序号（存 `evolution["intent"]["thread_seq"]`，跨天跨重启不回退）并做现有 ID 查重，旧格式前缀保持兼容。500 种子 × 30 天模拟压测，新旧标题不同撞号误并 **0 次**（修复前 review 探针检出 62 次）。
+2. **WebUI 跨天不刷新「今天的念头」**：原先 `ensure_wishes` 只在 `home_life.generate` 里调，早晨还没进自由时段时 WebUI 一直显示昨天的愿望（甚至昨天的「正在做」）。现在 `intent.view` 每次按当前 `day` 先跑幂等的 `ensure_wishes(state, day)`（`r` 改为可选参数），并在返回里带上 `"day"`；心情驱动的社交念头（`origin="needs"`）不再把昨天的旧行机械拖成今天的 `dragging`，而是每天按当下心情重新生成——当天心情仍低就是今天的一条正常 `todo`，心情恢复了立刻不出现。
+3. **补作业（study）线程 `target_minutes=0` 导致总段数不生效**：`decide` 原先只给 hobby 写 `target_minutes`，study 暗用 240 分钟兜底却不存字段。现在新建 study 线程目标 **180–240 分钟**并在 `settle` 落账，旧 study 线程在下次 `decide` 时自动补齐；`_thread_pacing` 对历史 `target_minutes=0` 的行也给出兜底估算（study 240、hobby 360、新闻 50），WebUI 卡片立即能显示「预计共 N 段」。
+4. **`_chosen` 写到全局共享 Activity 上（残留污染）**：`candidates` 原先在 `chosen` 非空时用 `object.__setattr__` 往全局冻结 `Activity` 写 `_chosen`，空的时候不清——`_interest_fit` 读取它时，下一轮无 chosen 会直接吃到上一轮残留的兴趣。现在彻底去掉对全局对象的属性写入，`chosen` 作为显式参数传进 `_interest_fit(state, activity, chosen)` 与 `_thread_title_for(..., interest=...)`，纯函数无残留。
+5. **「快弄完了」60% 就喊 + 同一句反复提**：`voice/share.py` 里线程分享原先 `progress >= 0.6` 就写「快要弄完了」，`interrupted` 不看进度就写「还差一点」，且没有任何同日去重，会每分钟反复向 planner 递同一趋势、或在直发兜底时一天发好几条一字不差的句子。现在：① 「快弄完了」门槛提高到 **`progress >= 0.85`**；② 打断类只在 `progress >= 0.2` 时出现，文案改为如实说「做了几段被打断了，这会儿还没弄完」，不再随口说「还差一点」；③ 新增按 `(thread_id, 阶段桶)` 记的同日分享账（`said.thread_shares`），**趋势递给 planner 成功或直发文字发出时**才记账，同一阶段当天只提一次，次日自然恢复。
+
+### 「她空闲时的小打算」卡片修正
+
+- **进度显示总段数与目标分钟数**：卡片改为 `第 X 段 / 预计共 N 段 · 累计 A / 约 B 分钟 · 完成 C%`。段是「坐下来弄了一次」的次数，不是预先切死的工序，所以总段数按已投入的平均每次时长和剩余分钟估算并标「预计」，同时给出目标总分钟数。
+- **看新闻不再一拖好几天**：以前 `_target_minutes` 兜底把所有未特判的爱好都估成 **360–510 分钟**，「看新闻」因此动不动要做好几段；现在「看新闻」目标总时长为 **30–50 分钟**，一次空闲基本能看完。旧存档里已经按 360–510 分钟开跑的新闻线程，下次接续时自动压回 50 分钟目标，已投入进度按比例折算并落账，再弄一次就能收尾。
+- **同一未完事项不再出现两条待办**：昨天从「没做完的事」生成的待办，今天既以「接着弄」进清单、又被当昨天拖着的事项复制一份（「还没做完」+「昨天就说了，今天还是没动」两行同文案）。现在同一线程/同一文案合并为一条，备注保留「昨天就说了，今天还是没动」，勾选完成时也优先按 `thread_id` 精确勾掉对应那条。
+
+### 零花钱：能找用户要，也能收用户的转账
+
+- **缺钱会开口**：钱包 `needs.money` 低于阈值（默认 **120 元**）且不在外食商量期间，按原有主动发言硬门槛（总开关、每日次数、上课/睡觉免打扰、最短间隔）找用户要零花钱。说什么优先递趋势给 planner 判断，planner 没接时退回本插件 LLM 润色直发；模型也没说好就不硬发固定话术。两次开口至少隔 **20 小时**（`voice.money_ask_cooldown_hours`）。
+- **给钱能入账**：新 hook `mai_student_money_gift`（私聊、目标 QQ、白名单会话校验同外食答复）。只认明确送钱句式（「给你转50」「给你转了100块」「发个红包66」「转你一百」等，支持中文数字/口语简写「一百二」和角位「块X毛」，单笔限 **1–2000 元**）；疑问句、反向借钱、改口句（「给你转50，不，是100」）、非给她的钱（手续费、抢红包、发群里红包、诉苦自己生活费）以及「一个亿/100万」玩笑截断一律不认。只有在她刚要过钱后的 **4 小时**窗口内，纯数字金额（如「50」「一百」，至少 **10 元**起；写明「5块」等单位的仍按 1–2000 收）才作数，随口回「6」「1」不会入账。同一 `message_id` 24 小时内、相同文案 10 分钟内不重复入账。
+- 入账直接加到 `needs.money`（不经 `meta.money` 0.4 缩放），在 `recent` 写一条带 `meta.money_gift` 的生活事件（不带 `canteen`/`writeback`，不会被当成吃饭），并触发一句 LLM 生成的收钱回话（模型没开则安静入账）。
+- 新增配置（`[voice]` 节，旧配置自动补默认）：`money_ask_enabled`（默认开）、`money_ask_threshold`（默认 120）、`money_ask_cooldown_hours`（默认 20）、`money_gift_enabled`（默认开）。
+
+### 外食催问不再发固定语句
+
+- 问推荐后 **120–180 秒**没回时的催单，原先直接 `send.text` 三句写死的 `NUDGE_LINES` 之一，完全绕过模型。现在优先调 LLM 按当时饥饿度和餐段现编一句口语；只有 LLM 未开启、调用失败或输出不合格时才退回原三句兜底文案。仍然只催一次，最多等 **5 分钟**（或饭段结束前 **6 分钟** 兜底提前收尾）没答复就自己选。
+
+### 推荐菜进日程、身体吃到真菜
+
+- **病根**：
+  1. 原来只认 `_DISH_WORDS` 33 个关键词，用户直接打词表外菜名（如宫保鸡丁、螺蛳粉、奶茶）会被当没回复；
+  2. 身体每 5 分钟读的 `get_life_state().current.summary` 是另抽的一道假菜，根本没读实际结算的 `meta.canteen`；
+  3. 引擎 hold 在 `slot_start` 后要等 `slot_end` 才结算，身体在等回复期间就已经按假菜吃过并记下去重键，等真结算出用户推荐的菜，身体这边早就不再触发——造成漏吃。
+- **菜名审核（防乱加非食物，二次 review 已加固）**：消息钩子统一走 `sim/meal_dialogue.py` 的 `parse_recommendation_smart` 一个入口（不再词表内走老路绕过审核）。先按标点拆小句剔除否定/忌口/非食物/裸疑问小句（「别吃酸菜鱼」「别点酸菜鱼」直接拒；「我不吃香菜，给我来个冒烤鸭」只留下正向小句），词表内菜与词表外菜共用同一粗筛（含非食物黑名单、候选词忌口/疑问检查、「可以吗/行吗/好吗」提议后缀剥离）；词表外再交 LLM 判食物真伪并清洗菜名，且校验 LLM 返回菜名与原候选有共同实字防串台。LLM 明确判否一律不收；LLM 不可用时的本地兜底只收 **≤12 字且带明显食物特征字** 的短句。审核通过的菜名写进 `preference`，`meals.recommend_dish` 支持词表外菜名按稳定特征价（约 14–28 元）在 `physiology._meal` 真实结算。纯规则同步函数 `parse_recommendation` / `record_answer` 原行为不变（供旧接口兼容），但 `dish_for_text` 子句否定词补齐了「别吃/别点/别要」。
+- **问完立即结算**：`_service_meal_wait` 在收到推荐、委托、超时自选、问句未确认放行时统一调 `engine.queue_meal_settlement`；`core/engine.py` 在 `catch_up` 开头立即 `_settle_slot` 结掉这顿，并把 `day|slot_id` 记进 `state.evolution["early_meal_slots"]`（保留 5 天）。`_settle_slot` 入口检查该表，保证跨过原 `slot_end` 时**绝不重复结算第二顿**，不影响 `last_tick` 正常推进和 `on_writeback`。
+- **身体侧读到真菜**：`interfaces/life_state.py` 新增 `_align_meal_current`：有 pending 外食商量时，当前饭段对 body 报 `kind="break"`、`summary="正在商量这一顿的安排"`（不含食物词，避免身体提前触发）；立即结算完成后报回 `kind="meal"`，summary 固定用真实 `meta.canteen` 拼（如「在校外小店吃午饭：螺蛳粉」），在该饭段剩余时间内保持不变。若结算紧贴原 `slot_end` 完成（如 12:26），跨出原饭段后还有 **15 分钟补偿窗口**（不覆盖下一顿正常 meal）继续报同一 `summary/start/end` 的 meal，避免身体 5 分钟轮询恰好落在 `slot_end` 后漏吃；窗口过后恢复正常作息摘要。没走商量的普通餐 `life_state` 逻辑完全不动。身体按原有 `student|day|start-end|summary` 去重键只会触发一次。
+
+### 测试与自检
+
+- 新增 `tests/test_review_fixes.py`（覆盖撞号误并、跨天愿望与 WebUI `_ui_extra` 刷新、study `target_minutes` 与旧存档估算、`_chosen` 不污染全局 Activity、85% 分享阈值与同日去重、`planner_trigger` 开/关两条路径下的不重复实测、随拍方案 B 递 planner/不发裸图与文字、planner 拒绝时不发假兜底、总开关/睡觉/日上限/最小间隔门槛、探测负结果 TTL 后自动重试、自拍 `reference_options` 提示）；`tests/test_photo_bridge.py` 按方案 B 重写；`tests/test_intent.py` 补新闻时长与折算、待办去重与总段数用例；`tests/test_webui_now.py` 补 `intentCard` 总段数/目标分钟与旧字段回退渲染用例；`tests/test_money_and_meal_fix.py` 覆盖零花钱、外食审核与结算/补偿窗口（15 项，并清理两处恒真 `or True` 断言）。
+- 全量测试 **`1000 passed, 0 failed`**（Anaconda Python 下实测退出码 0，`CONFIG_VERSION` 断言同步为 `"1.3.0"`；`test_llm_usage.py` teardown 报错未再出现）。
+- 静态自检 `tools/verify-plugin.ps1 -PluginDir 'plugin/maibot-mai-student'` 输出 **`ALL GREEN`**（103 个 `.py` 编译通过、12 个模块独立导入 OK、宿主 SDK 配置实例化 OK、manifest 版本 `1.3.0`）。
+- **拟稿时尚未部署发版**：本段所有改动先在本地工作区验证，未同步到本机正在运行的 MaiBot 目录；真机出图与 planner 是否调 `draw` 需在部署开启 `[photo].enabled` 后实际观察。
+
 ## v1.2.0（2026-12-24）
 
 插件 ID 保持 **`maibot-mai-student`**（跨仓库联动按这个 ID 调用，不改回旧 ID）。本版收纳「假期变成有形状的日子」P1 四项、随拍联动收尾（原键恢复 + 假期词池）和轻量假期短句池；**寒假作业状态机、休学/复学/辍学不进本版**。版本号、`CONFIG_VERSION` 统一到 **1.2.0**，存档 `schema_version` 仍为 `1`。

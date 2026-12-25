@@ -21,6 +21,7 @@
 """
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -510,8 +511,11 @@ def _state_fit(activity: Activity, n: Dict[str, float]) -> float:
     return 0.0
 
 
-def _interest_fit(state: Any, activity: Activity) -> Tuple[float, str]:
-    """兴趣契合：在喜欢的那几件事里换着来，别把第一名焊死在每晚。"""
+def _interest_fit(state: Any, activity: Activity, chosen: Any = None) -> Tuple[float, str]:
+    """兴趣契合：在喜欢的那几件事里换着来，别把第一名焊死在每晚。
+
+    chosen 由本次决策显式传入，不再写到全局共享的 Activity 对象上（避免残留污染下一轮）。
+    """
     if activity.tag != "hobby":
         return 0.0, ""
     try:
@@ -520,9 +524,12 @@ def _interest_fit(state: Any, activity: Activity) -> Tuple[float, str]:
         top = []
     if not top:
         return 0.0, ""
-    chosen = getattr(activity, "_chosen", None)
-    name, strength = (chosen if chosen else top[0])
-    return 0.40 * min(1.0, float(strength)), str(name)
+    pair = chosen if chosen else top[0]
+    try:
+        name, strength = str(pair[0]), float(pair[1])
+    except (TypeError, ValueError, IndexError):
+        name, strength = str(top[0][0]), float(top[0][1])
+    return 0.40 * min(1.0, strength), name
 
 
 def _choose_interest(state: Any, r: Optional[random.Random]) -> Tuple[str, float]:
@@ -610,9 +617,7 @@ def candidates(state: Any, ctx: Ctx) -> List[Tuple[Activity, float, str, Dict[st
                 score -= 0.25
             elif ctx.difficulty == "normal":
                 score -= 0.08
-        if activity.tag == "hobby" and chosen:
-            object.__setattr__(activity, "_chosen", chosen)
-        bonus, interest = _interest_fit(state, activity)
+        bonus, interest = _interest_fit(state, activity, chosen)
         score += bonus
         penalty = _balance_penalty(state, ctx, activity.tag)
         score -= penalty
@@ -678,9 +683,10 @@ def validate_activity(tag: str, text: str, ctx: Ctx) -> Optional[str]:
 
 # ---------------------------------------------------------------- 决策
 
-def _thread_title_for(state: Any, activity: Activity, r: random.Random) -> str:
+def _thread_title_for(state: Any, activity: Activity, r: random.Random,
+                      interest: str = "") -> str:
     if activity.tag == "hobby":
-        bonus_name = str(getattr(activity, "_chosen", "") or _interest_fit(state, activity)[1])
+        bonus_name = str(interest or _interest_fit(state, activity)[1])
         return THREAD_TITLE.get(bonus_name, THREAD_TITLE_FALLBACK)
     if activity.tag == "study":
         subject = _weak_subject(state)
@@ -704,11 +710,34 @@ def _weak_subject(state: Any) -> str:
 
 
 def _new_thread_id(state: Any, ctx: Ctx, tag: str) -> str:
-    return "%s-%s-%d" % (tag, _day_text(ctx.day).replace("-", ""), len(threads(state)) + 1)
+    """生成线程 ID：用账本里单调递增的序号，不因完成删行导致尾号回退撞号。"""
+    store = _store(state)
+    try:
+        seq = max(0, int(store.get("thread_seq") or 0))
+    except (TypeError, ValueError, OverflowError):
+        seq = 0
+    day_compact = _day_text(ctx.day).replace("-", "")
+    existing = {str(row.get("id") or "") for row in threads(state)}
+    seq += 1
+    tid = "%s-%s-%d" % (tag, day_compact, seq)
+    while tid in existing:
+        seq += 1
+        tid = "%s-%s-%d" % (tag, day_compact, seq)
+    store["thread_seq"] = seq
+    return tid
 
 
-def _target_minutes(title: str, r: random.Random) -> int:
-    """一件作品从拆箱到收尾大概要多少分钟。模型不是三句话就能拼完的。"""
+def _news_target_cap(title: str, interest: str = "") -> int:
+    """看新闻是随手刷一刷，不该按大件手工活估成好几个小时。"""
+    if interest == "看新闻" or "新闻" in str(title or ""):
+        return 50
+    return 0
+
+
+def _target_minutes(title: str, r: random.Random, interest: str = "") -> int:
+    """一件事从头弄到尾大概要多少分钟。模型不是三句话就能拼完的。"""
+    if _news_target_cap(title, interest):
+        return 30 + r.randrange(0, 5) * 5
     if "模型" in title:
         return 840 + r.randrange(0, 10) * 30
     if any(k in title for k in ("那一张", "那页", "围巾", "手帐")):
@@ -718,12 +747,18 @@ def _target_minutes(title: str, r: random.Random) -> int:
     return 360 + r.randrange(0, 6) * 30
 
 
+def _study_target_minutes(title: str, r: random.Random) -> int:
+    """补一套没做完的题：按 180–240 分钟估总时长，跟段均时长对得上。"""
+    return 180 + r.randrange(0, 3) * 30
+
+
 def _progress_step(activity: Activity, ctx: Ctx, r: random.Random,
                    *, target_minutes: int = 0) -> float:
     """按真正坐下来的分钟数推。忙活四十五分钟只是一小步，不靠事件次数跳关。"""
     target = int(target_minutes or 0)
     if target <= 0:
-        target = _target_minutes(THREAD_TITLE.get("拼模型", ""), r) if activity.tag == "hobby" else 240
+        target = (_study_target_minutes("", r) if activity.tag == "study"
+                  else _target_minutes(THREAD_TITLE.get("拼模型", ""), r))
     efficiency = 0.78 + 0.30 * r.random()
     return round(max(0.0, min(1.0, float(max(0, int(ctx.minutes))) * efficiency / target)), 4)
 
@@ -780,10 +815,25 @@ def decide(state: Any, ctx: Ctx, r: random.Random) -> Decision:
             decision.progress = 0.0
             if activity.tag == "hobby":
                 decision.interest = str(ctx._hobby_interest[0] if ctx._hobby_interest else "")
-                decision.target_minutes = _target_minutes(decision.title, r)
-        if activity.tag == "hobby" and not decision.target_minutes:
-            decision.target_minutes = int((thread or {}).get("target_minutes") or _target_minutes(decision.title, r))
-            decision.interest = str((thread or {}).get("interest") or decision.title)
+                decision.target_minutes = _target_minutes(decision.title, r, decision.interest)
+            elif activity.tag == "study":
+                decision.target_minutes = _study_target_minutes(decision.title, r)
+        if activity.tag in ("hobby", "study") and not decision.target_minutes:
+            # 旧存档（含 study 原先不存 target_minutes 的情况）在这里补齐
+            thread_interest = str((thread or {}).get("interest") or decision.interest or "")
+            fallback_target = (_target_minutes(decision.title, r, thread_interest)
+                               if activity.tag == "hobby"
+                               else _study_target_minutes(decision.title, r))
+            decision.target_minutes = int((thread or {}).get("target_minutes") or fallback_target)
+            if activity.tag == "hobby":
+                decision.interest = thread_interest
+        if activity.tag == "hobby" and thread:
+            cap = _news_target_cap(decision.title, decision.interest)
+            if cap and decision.target_minutes > cap:
+                # 旧存档把「看新闻」按通用大件估成了五六个小时：压回正常时长，已投入的折算成新进度
+                old_target = int(decision.target_minutes)
+                decision.target_minutes = cap
+                decision.progress = min(0.99, round(float(decision.progress) * old_target / cap, 4))
         step = _progress_step(activity, ctx, r, target_minutes=decision.target_minutes)
         decision.progress_delta = step
         decision.progress = min(1.0, decision.progress + step)
@@ -935,6 +985,7 @@ def settle(state: Any, decision: Decision, ctx: Ctx, r: random.Random) -> None:
             }
             rows.append(found)
         found["progress"] = round(float(decision.progress), 3)
+        found["target_minutes"] = int(decision.target_minutes or found.get("target_minutes") or 0)
         found["segments"] = int(found.get("segments") or 0) + 1
         found["minutes"] = int(found.get("minutes") or 0) + max(0, int(ctx.minutes))
         found["last"] = _day_text(ctx.day)
@@ -975,9 +1026,12 @@ def _touch_wishes(state: Any, ctx: Ctx, decision: Decision) -> None:
     rows = wishes(state)
     if not rows:
         return
+    thread_id = str(decision.thread_id or "")
     for row in rows:
-        if (str(row.get("tag") or "") == decision.tag
-                and str(row.get("status") or "") in ("todo", "now", "dragging")):
+        same = ((thread_id and str(row.get("thread_id") or "") == thread_id)
+                or (str(row.get("tag") or "") == decision.tag
+                    and (not thread_id or not row.get("thread_id"))))
+        if (same and str(row.get("status") or "") in ("todo", "now", "dragging")):
             done = decision.completed or not decision.thread_id
             row["status"] = "done" if done else "now"
             row["note"] = "做完了" if done else "正在做"
@@ -1006,36 +1060,57 @@ def _sync_social_wish(state: Any, rows: List[Dict[str, Any]], key: str) -> List[
     return rows
 
 
-def ensure_wishes(state: Any, day: Any, r: random.Random) -> List[Dict[str, Any]]:
+def ensure_wishes(state: Any, day: Any, r: Optional[random.Random] = None) -> List[Dict[str, Any]]:
     """今天的念头清单：每天只生成一次，之后由决定去勾。
 
     清单不是计划表——它只是「她今天脑子里转着的几件事」，明天会重写。
+    r 保留兼容旧签名（函数结果只取决于账本和日期，与随机数无关）。
     """
     key = _day_text(day)
     rows = wishes(state)
     if not (rows and str(rows[0].get("day") or "") == key):
         fresh: List[Dict[str, Any]] = []
-        # 1) 没做完的念头：直接进清单
+        active_ids = set()
+        # 1) 没做完的念头：直接进清单（一件事只占一条）
         for row in threads(state):
-            if str(row.get("status") or "") != "active":
+            if str(row.get("status") or "") != "active" or len(fresh) >= KEEP_WISHES:
                 continue
+            tid = str(row.get("id") or "")
+            active_ids.add(tid)
             fresh.append({
-                "id": "wish-%s-%s" % (key, str(row.get("id") or "")),
+                "id": "wish-%s-%s" % (key, tid),
                 "day": key, "tag": str(row.get("tag") or ""),
                 "text": "接着弄「%s」" % str(row.get("title") or "那件事"),
-                "status": "todo", "origin": "thread",
+                "status": "todo", "origin": "thread", "thread_id": tid,
                 "note": "上次被打断" if row.get("interrupted") else "还没做完",
             })
-        # 2) 昨天没勾掉的：拖着
+        # 2) 昨天没勾掉的：拖着；同一件事今天已因未完成线程进清单的，合并成一条不再重复
+        dragged_tids = {str(row.get("thread_id")) for row in rows
+                        if str(row.get("status") or "") in ("todo", "now") and row.get("thread_id")}
+        dragged_texts = {str(row.get("text") or "") for row in rows
+                         if str(row.get("status") or "") in ("todo", "now")}
+        for item in fresh:
+            if str(item.get("thread_id") or "") in dragged_tids or str(item.get("text") or "") in dragged_texts:
+                item["note"] = "昨天就说了，今天还是没动"
+        seen_texts = {str(item.get("text") or "") for item in fresh}
         for row in rows:
-            if str(row.get("status") or "") in ("todo", "now") and len(fresh) < KEEP_WISHES:
-                fresh.append({
-                    "id": "wish-%s-drag-%d" % (key, len(fresh)),
-                    "day": key, "tag": str(row.get("tag") or ""),
-                    "text": str(row.get("text") or ""), "status": "dragging",
-                    "note": "昨天就说了，今天还是没动",
-                    "origin": str(row.get("origin") or "thread"),
-                })
+            if str(row.get("status") or "") not in ("todo", "now") or len(fresh) >= KEEP_WISHES:
+                continue
+            # 心情驱动的社交念头每天按当下心情重算，不把昨天的「想找人说说话」当拖着的事项带过来
+            if str(row.get("origin") or "") == "needs":
+                continue
+            tid = str(row.get("thread_id") or "")
+            text = str(row.get("text") or "")
+            if (tid and tid in active_ids) or text in seen_texts:
+                continue
+            seen_texts.add(text)
+            fresh.append({
+                "id": "wish-%s-drag-%d" % (key, len(fresh)),
+                "day": key, "tag": str(row.get("tag") or ""),
+                "text": text, "status": "dragging",
+                "note": "昨天就说了，今天还是没动",
+                "origin": str(row.get("origin") or "thread"),
+            })
         rows = fresh
     rows = _sync_social_wish(state, rows, key)
     _save_wishes(state, rows)
@@ -1058,6 +1133,33 @@ def complete_social_wish(state: Any, day: Any, note: str = "说过了") -> Optio
 
 # ---------------------------------------------------------------- 她主动说过什么
 
+def thread_shares_today(state: Any, day: Any) -> Dict[str, str]:
+    """今天已经主动提过/递过 planner 的线程分享：thread_id -> 阶段桶（near_done/interrupted）。"""
+    row = said(state)
+    if str(row.get("day") or "") != _day_text(day):
+        return {}
+    raw = row.get("thread_shares")
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): str(v) for k, v in raw.items() if str(k)}
+
+
+def mark_thread_shared(state: Any, thread_id: str, bucket: str, day: Any) -> None:
+    """记一次某线程某阶段的分享已递出，避免同一进度反复戳 planner / 重复发同一句。"""
+    tid = str(thread_id or "")
+    if not tid:
+        return
+    store = _store(state)
+    row = said(state)
+    key = _day_text(day)
+    if str(row.get("day") or "") != key:
+        row = {"day": key, "count": 0, "last_at": "", "last_text": "", "last_why": ""}
+    shares = row.get("thread_shares") if isinstance(row.get("thread_shares"), dict) else {}
+    shares[tid] = str(bucket or "shared")
+    row["thread_shares"] = shares
+    store["said"] = row
+
+
 def said(state: Any) -> Dict[str, Any]:
     """主动开口的账：今天说了几次、上一次什么时候说的、说了什么、为什么说。"""
     row = _store(state).get("said")
@@ -1072,6 +1174,7 @@ def record_said(state: Any, text: str, why: str, at_iso: str, day: Any) -> Dict[
     if str(row.get("day") or "") != key:
         row["day"] = key
         row["count"] = 0
+        row.pop("thread_shares", None)
     row["count"] = int(row.get("count") or 0) + 1
     row["last_at"] = str(at_iso or "")
     row["last_text"] = str(text or "")
@@ -1089,21 +1192,49 @@ def said_today(state: Any, day: Any) -> int:
 
 # ---------------------------------------------------------------- 给 WebUI 看
 
+def _thread_pacing(row: Dict[str, Any]) -> Tuple[int, int]:
+    """给界面算目标分钟数和预计总段数；段是坐下来的次数，只能按当前均时估算。"""
+    target = max(0, int(row.get("target_minutes") or 0))
+    if target <= 0:
+        # 旧存档未存 target_minutes（尤其 study）也先给一个合理估算，不静默退回旧文案
+        cap = _news_target_cap(str(row.get("title") or ""))
+        tag = str(row.get("tag") or "")
+        target = cap or (240 if tag == "study" else (360 if tag == "hobby" else 0))
+    segs = max(0, int(row.get("segments") or 0))
+    minutes = max(0, int(row.get("minutes") or 0))
+    progress = max(0.0, min(1.0, float(row.get("progress") or 0.0)))
+    est_total = 0
+    if segs > 0 and target > 0:
+        avg_seg = max(20.0, float(minutes) / segs)
+        remain_min = target * max(0.0, 1.0 - progress) / 0.93
+        est_total = segs + max(1, int(math.ceil(remain_min / avg_seg - 1e-6)))
+    return target, est_total
+
+
 def view(state: Any, day: Any) -> Dict[str, Any]:
-    """WebUI 要的三块：正在过的那件事、今天的念头、偏好与平衡。"""
+    """WebUI 要的三块：正在过的那件事、今天的念头、偏好与平衡。
+
+    先按 day 调一次 ensure_wishes：否则早晨还没进第一个自由时段时，WebUI 会把昨天的愿望
+    连同「正在做」状态一起亮出来。
+    """
+    wish_rows = ensure_wishes(state, day)
     rows = threads(state)
     active = [row for row in rows if str(row.get("status") or "") == "active"]
     active.sort(key=lambda row: (-float(row.get("progress") or 0.0), str(row.get("last") or "")))
     current = active[0] if active else None
+    target_minutes, est_segments = _thread_pacing(current) if current else (0, 0)
     bal = balance(state, day)
     return {
+        "day": _day_text(day),
         "thread": {
             "id": str(current.get("id") or ""),
             "tag": str(current.get("tag") or ""),
             "title": str(current.get("title") or ""),
             "progress": round(float(current.get("progress") or 0.0), 3),
             "segments": int(current.get("segments") or 0),
+            "est_segments": est_segments,
             "minutes": int(current.get("minutes") or 0),
+            "target_minutes": target_minutes,
             "interrupted": bool(current.get("interrupted")),
             "why": "上次被打断没做完" if current.get("interrupted") else "还没做完，想接着弄",
             "next_action": str(current.get("next_action") or ""),
@@ -1124,7 +1255,7 @@ def view(state: Any, day: Any) -> Dict[str, Any]:
                 "text": str(row.get("text") or ""), "status": str(row.get("status") or "todo"),
                 "note": str(row.get("note") or ""),
             }
-            for row in wishes(state)
+            for row in wish_rows
         ],
         "pref": {k: round(v, 3) for k, v in prefs(state).items()},
         "balance": {k: int(v) for k, v in (bal.get("minutes") or {}).items()}
@@ -1139,5 +1270,5 @@ __all__ = [
     "PERIOD_LABEL", "SCHOOL_WORDS", "period_of", "activity_of", "threads",
     "wishes", "prefs", "pref", "balance", "hard_gate", "candidates",
     "validate_activity", "decide", "compose", "settle", "ensure_wishes", "view",
-    "said", "record_said", "said_today",
+    "said", "record_said", "said_today", "thread_shares_today", "mark_thread_shared",
 ]

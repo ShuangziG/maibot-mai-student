@@ -209,6 +209,8 @@ class Engine:
         self._mem_counter: Dict[str, int] = {}
         self._llm_used = 0
         self._llm_day = ""
+        self._immediate_meal_slots: List[tuple] = []
+        self._deferred_meal: Optional[Dict[str, Any]] = None
 
     # ------------------------------------------------------------ 只读视图
 
@@ -376,7 +378,57 @@ class Engine:
 
     # ------------------------------------------------------------ 结算单元
 
+    def queue_meal_settlement(self, day_iso: str, slot_id: str) -> bool:
+        """请求在下一次 catch_up 里立刻结算被 hold 住的那一餐（不等 slot_end，也不重复结算）。"""
+        key = "%s|%s" % (str(day_iso or "")[:10], str(slot_id or ""))
+        if not key.split("|")[0] or not key.split("|")[1]:
+            return False
+        early = self.state.evolution.get("early_meal_slots") if isinstance(self.state.evolution, dict) else {}
+        if isinstance(early, dict) and key in early:
+            return False
+        queued = ["%s|%s" % (str(d), str(s)) for d, s in self._immediate_meal_slots]
+        if key not in queued:
+            self._immediate_meal_slots.append((str(day_iso)[:10], str(slot_id)))
+        return True
+
+    def _is_slot_settled_early(self, day: date, slot_id: str) -> bool:
+        early = self.state.evolution.get("early_meal_slots") if isinstance(self.state.evolution, dict) else {}
+        return isinstance(early, dict) and ("%s|%s" % (day.isoformat(), slot_id)) in early
+
+    def _run_immediate_meals(self, now: datetime) -> None:
+        """立刻结算排队的 hold 餐；先结算再登记 early，避免 _settle_slot 开头把自己拦掉。"""
+        pending_list, self._immediate_meal_slots = self._immediate_meal_slots, []
+        if not pending_list:
+            return
+        if not isinstance(self.state.evolution, dict):
+            self.state.evolution = {}
+        early = self.state.evolution.setdefault("early_meal_slots", {})
+        if not isinstance(early, dict):
+            early = {}
+            self.state.evolution["early_meal_slots"] = early
+        # 只保留最近几天的记录，防存档无限膨胀。
+        keep_from = (now.date() - timedelta(days=5)).isoformat()
+        for k in list(early.keys()):
+            if str(k)[:10] < keep_from:
+                early.pop(k, None)
+        for day_iso, slot_id in pending_list:
+            key = "%s|%s" % (day_iso, slot_id)
+            if key in early:
+                continue
+            try:
+                d = date.fromisoformat(day_iso)
+                slots = self._slots(d, self._plan_kind(d), self._bounds(d))
+                slot = next((s for s in slots if str(getattr(s, "id", "")) == slot_id), None)
+                if slot is None:
+                    continue
+                self._settle_slot(d, slot)
+                early[key] = now.isoformat()
+            except Exception as exc:  # noqa: BLE001 - 单格失败走正常时段结算兜底
+                self._result.notes.append("提前结算 %s 失败：%s" % (key, exc))
+
     def _settle_slot(self, day: date, slot: clock.Slot) -> List[LifeEvent]:
+        if self._is_slot_settled_early(day, str(getattr(slot, "id", "") or "")):
+            return []
         self._remember(day)
         # 追平历史时 meta.last_tick 还停在被离线打断的那一刻，而 on_slot 里的事件
         # （在家生活、人际、节拍）都拿它当「现在几点」。不拨到这一格的结束时刻，
@@ -685,6 +737,13 @@ class Engine:
             self.state.meta.origin = origin
             self._result.notes.append("首次运行：从 %s 开始计时" % _iso(now))
             return self._result
+
+        if self._immediate_meal_slots:
+            self._run_immediate_meals(now)
+            last = self._last_tick()
+            if last is None:
+                self.state.meta.last_tick = _iso(now)
+                last = now
 
         if now <= last:
             self._result.notes.append("时间未推进（last_tick=%s）" % _iso(last))

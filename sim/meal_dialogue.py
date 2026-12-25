@@ -6,6 +6,9 @@
 """
 from __future__ import annotations
 
+import asyncio
+import json
+import re
 from typing import Any, Dict, Optional
 
 try:
@@ -195,14 +198,7 @@ def message_text(msg: Any) -> str:
     return " ".join(parts).strip()
 
 
-def record_answer(state: Any, text: Any, now_ts: float) -> str:
-    """只在有等待回答的问句时接推荐；返回 dish / delegate / none。"""
-    row = pending(state)
-    if row is None or row.get("status") != "asked":
-        return "none"
-    parsed = parse_recommendation(text)
-    if not parsed:
-        return "none"
+def _store_answer(state: Any, row: Dict[str, Any], parsed: tuple, now_ts: float) -> str:
     box = _box(state)
     assert box is not None
     kind, dish = parsed
@@ -219,6 +215,203 @@ def record_answer(state: Any, text: Any, now_ts: float) -> str:
     if isinstance(pref, dict) and pref.get("slot_id") == row.get("slot_id") and pref.get("day") == row.get("day"):
         box.pop("preference", None)
     return "delegate"
+
+
+def record_answer(state: Any, text: Any, now_ts: float) -> str:
+    """只在有等待回答的问句时接推荐；返回 dish / delegate / none。"""
+    row = pending(state)
+    if row is None or row.get("status") != "asked":
+        return "none"
+    parsed = parse_recommendation(text)
+    if not parsed:
+        return "none"
+    return _store_answer(state, row, parsed, now_ts)
+
+
+# 明确不能吃 / 有毒有害 / 日常杂物的词组。只放完整词组，避免误伤「土豆丝」里的「土」这类正常食材。
+_NONFOOD_WORDS = (
+    "屎", "粪便", "大便", "小便", "尿液", "泥水", "泥巴", "水泥", "混凝土", "石灰",
+    "玻璃", "毒药", "农药", "老鼠药", "蟑螂药", "杀虫剂", "消毒水", "漂白水", "洗洁精",
+    "洗衣液", "洗发水", "沐浴露", "牙膏", "肥皂", "香皂", "电池", "电池液", "钉子",
+    "螺丝", "铁钉", "刀片", "针管", "针头", "塑料", "泡沫", "橡胶", "轮胎", "粉笔",
+    "油漆", "涂料", "颜料", "胶水", "502胶", "硫酸", "盐酸", "硝酸", "水银", "汞",
+    "汽油", "柴油", "机油", "煤油", "酒精灯", "火柴", "烟头", "烟灰", "煤炭", "木炭",
+    "作业", "试卷", "课本", "练习册", "书本", "草稿纸", "手机", "电脑", "平板", "耳机",
+    "键盘", "鼠标", "充电器", "数据线", "砖头", "板砖", "枕头", "被子", "衣服", "裤子",
+    "鞋子", "袜子", "帽子", "灯泡", "电线", "插头", "遥控器", "橡皮擦", "修正带",
+)
+_REJECT_WORDS = ("不吃", "别吃", "不想吃", "不要吃", "不要", "别要", "过敏", "忌口", "吐了", "恶心")
+_QUESTION_WORDS = ("吗", "？", "?", "多少", "为什么", "怎么", "啥意思", "几点", "哪儿", "哪里")
+_FOOD_HINT_WORDS = (
+    "面", "饭", "粉", "粥", "汤", "饼", "饺", "包", "菜", "肉", "鱼", "鸡", "鸭", "鹅", "蛋",
+    "煲", "锅", "串", "虾", "蟹", "丸", "牛", "羊", "猪", "奶茶", "咖啡", "汉堡", "薯条",
+    "披萨", "寿司", "沙拉", "馄饨", "米线", "凉皮", "馒头", "花卷", "糕", "粽", "薯",
+)
+_CHAT_NOISE_WORDS = (
+    "今天", "明天", "昨天", "学校", "作业", "老师", "同学", "考试", "上课", "上班", "下班",
+    "天气", "好累", "困了", "很忙", "加班", "工资", "老板", "块钱",
+)
+_PREFIXES = ("那就吃", "那就来", "那就", "我想吃", "我要吃", "我想", "我要", "给我来份", "给我来个",
+             "给我来", "给我点", "来个", "来份", "来碗", "点份", "点个", "吃点", "吃", "喝", "选")
+_SUFFIXES = ("行不行", "好不好", "可以吗", "行吗", "好吗", "也行", "也可以", "吧", "呢", "好了", "就行", "啊", "呀", "啦")
+_TASTE_TAILS = ("别放辣", "不放辣", "不要辣", "别加香菜", "不加香菜")
+_CLAUSE_SPLIT_RE = re.compile(r"[，,。.!！?？;；\n]+")
+_CLAUSE_NO_WORDS = ("不吃", "别吃", "别点", "别要", "不想吃", "不要吃", "不要", "过敏", "忌口", "讨厌")
+_QUESTION_INFO_WORDS = ("多少", "为什么", "怎么", "啥意思", "几点", "哪儿", "哪里", "什么", "是啥")
+_PROPOSAL_Q_SUFFIXES = ("可以吗", "行吗", "好吗")
+# 校验 LLM 清洗后的菜名与原话有共同实字，防模型串台编造无关菜
+_NAME_STOP_CHARS = frozenset("吃喝了来个份碗盘点就想要吧啊呀呢的的一好这那你我她他是有很挺更再还又也最挺点")
+
+
+def _is_bare_question(s: str) -> bool:
+    """裸疑问（排除「……可以吗/行吗/好吗」这类提议句）。"""
+    if any(w in s for w in _QUESTION_INFO_WORDS):
+        return True
+    if "？" in s or "?" in s:
+        return not any(s.endswith(suf) for suf in _PROPOSAL_Q_SUFFIXES + ("行不行", "好不好"))
+    if "吗" in s:
+        return not any(s.endswith(suf) for suf in _PROPOSAL_Q_SUFFIXES)
+    return False
+
+
+def _positive_candidate_text(text: Any) -> str:
+    """拆小句，剔除否定/忌口/非食物/纯询问小句，只留正向推荐部分，避免「我不吃香菜，来个冒烤鸭」被整句误杀。"""
+    kept = []
+    for cl in _CLAUSE_SPLIT_RE.split(str(text or "")):
+        c = cl.strip()
+        if not c:
+            continue
+        if has_nonfood_word(c) or any(w in c for w in _CLAUSE_NO_WORDS):
+            continue
+        if _is_bare_question(c):
+            continue
+        for tail in _TASTE_TAILS:
+            c = c.replace(tail, "")
+        if c.strip("，,。.!！?？;；、 "):
+            kept.append(c.strip())
+    return "，".join(kept)
+
+
+def _dish_related(raw_candidate: str, cleaned: str) -> bool:
+    a = {ch for ch in str(raw_candidate or "") if ch not in _NAME_STOP_CHARS}
+    b = {ch for ch in str(cleaned or "") if ch not in _NAME_STOP_CHARS}
+    return bool(a and b and (a & b))
+
+
+def has_nonfood_word(text: Any) -> bool:
+    s = str(text or "")
+    return any(w in s for w in _NONFOOD_WORDS)
+
+
+def clean_dish_candidate(text: Any) -> str:
+    s = re.sub(r"\s+", "", str(text or "")).strip("，,。.!！？?；;：:、~～-")
+    for _ in range(3):
+        for p in _PREFIXES:
+            if s.startswith(p) and len(s) - len(p) >= 2:
+                s = s[len(p):]
+                break
+        for suf in _SUFFIXES:
+            if s.endswith(suf) and len(s) - len(suf) >= 2:
+                s = s[:-len(suf)]
+                break
+        s = s.strip("，,。.!！？?；;：:、")
+    return s
+
+
+def _extract_json_obj(raw: Any) -> Optional[Dict[str, Any]]:
+    if isinstance(raw, dict):
+        return raw
+    if not isinstance(raw, str):
+        return None
+    m = re.search(r"\{[^{}]*\}", raw, re.S)
+    if not m:
+        return None
+    try:
+        data = json.loads(m.group(0))
+    except (ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _valid_dish_name(name: str) -> bool:
+    return (2 <= len(name) <= 16 and not has_nonfood_word(name)
+            and not any(w in name for w in _REJECT_WORDS + _CHAT_NOISE_WORDS))
+
+
+async def parse_recommendation_smart(text: str, *, generate: Any = None,
+                                    enabled: bool = False) -> Optional[tuple]:
+    """给消息钩子用的唯一菜名审核入口：先按小句剔除否定/忌口/非食物/裸疑问句，词表命中与词表外共用同一粗筛，词表外交 LLM 判食物真伪。"""
+    raw_full = re.sub(r"\s+", "", str(text or ""))
+    if not (2 <= len(raw_full) <= 60):
+        return None
+    pos = _positive_candidate_text(raw_full)
+    if not pos:
+        return None
+    basic = parse_recommendation(pos)
+    if basic is not None:
+        return basic
+    raw = re.sub(r"\s+", "", pos)
+    if not (2 <= len(raw) <= 24):
+        return None
+    candidate = clean_dish_candidate(raw)
+    for tail in _TASTE_TAILS:
+        if candidate.endswith(tail):
+            candidate = candidate[:-len(tail)]
+    if not _valid_dish_name(candidate) or _is_bare_question(candidate):
+        return None
+
+    if enabled and callable(generate):
+        prompt = "\n".join([
+            "她在吃饭前发消息问你：这一顿吃点什么好？下面是从她回复里提取出的候选词。",
+            "请判断它是不是在推荐一个正常人类能吃/能喝的食物、菜品或饮料（包括奶茶、小吃、水果、家常菜、外卖名）。",
+            "只有确认是可入口的食物或饮品才返回 ok=true；非食物、有毒有害物、整活恶搞物、闲聊话题词都不是食物。",
+            "若 ok=true，把菜名清洗成简洁规范的菜名（去掉语气词和口味备注，保留主料和做法，最长16个字），且必须与候选词指同一种东西。",
+            '只输出一行 JSON：{"ok": true, "dish": "菜名"} 或 {"ok": false}',
+            "候选词：%s" % candidate,
+        ])
+        raw_out = None
+        try:
+            task = generate(prompt, "utils")
+            if asyncio.iscoroutine(task) or asyncio.isfuture(task):
+                raw_out = await asyncio.wait_for(task, timeout=8.0)
+            else:
+                raw_out = task
+        except TypeError:
+            try:
+                raw_out = await asyncio.wait_for(generate(prompt), timeout=8.0)
+            except Exception:  # noqa: BLE001
+                raw_out = None
+        except Exception:  # noqa: BLE001 - 超时或模型报错走本地规则兜底
+            raw_out = None
+        data = _extract_json_obj(raw_out)
+        if data is not None and isinstance(data.get("ok"), bool):
+            if not data["ok"]:
+                return None
+            cleaned = clean_dish_candidate(data.get("dish") or "")
+            if _valid_dish_name(cleaned) and _dish_related(candidate, cleaned):
+                mapped = parse_recommendation(cleaned)
+                if mapped and mapped[0] == "dish":
+                    return mapped
+                return ("dish", cleaned)
+            return None
+
+    # LLM 关闭或调用失败时的严格本地兜底：只收短菜名状句子 + 食物特征字，宁漏不错收。
+    if len(candidate) <= 12 and _valid_dish_name(candidate) and any(w in candidate for w in _FOOD_HINT_WORDS):
+        mapped = parse_recommendation(candidate)
+        if mapped and mapped[0] == "dish":
+            return mapped
+        return ("dish", candidate)
+    return None
+
+
+def record_dish_or_delegate(state: Any, parsed: Optional[tuple], now_ts: float) -> str:
+    """把审核通过的推荐/委托写进当前 pending 和本顿 preference。"""
+    row = pending(state)
+    if row is None or row.get("status") != "asked" or not parsed:
+        return "none"
+    if parsed[0] == "dish" and not _valid_dish_name(str(parsed[1] or "")):
+        return "none"
+    return _store_answer(state, row, parsed, float(now_ts))
 
 
 def finish(state: Any, meal_id: str, outcome: str) -> Optional[Dict[str, Any]]:

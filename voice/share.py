@@ -51,11 +51,15 @@ _PROMPT_BAN = ("抱歉", "对不起", "无法", "作为AI", "作为一个", "语
 class Impulse:
     """一股想说话的冲动。fact 是事实，模型只能在这个事实里换说法。"""
 
-    kind: str            # event / thread / wish / state
+    kind: str            # event / thread / wish / state / photo
     why: str             # 为什么要说（WebUI 那张便签底下那行小字）
     fact: str            # 事实原文
     weight: float = 0.6
     valence: float = 0.0
+    ref_id: str = ""     # 线程类冲动的 thread_id（用于同进度去重）
+    bucket: str = ""     # 线程分享的阶段桶（near_done / interrupted）
+    hint: str = ""       # 只递给 planner 的补充提示（如 photo 的绘图工具建议），不进直发文案
+    event_text: str = "" # photo 冲动对应的原始事件文本（账本同日去重用）
 
     def to_dict(self) -> Dict[str, Any]:
         return {"kind": self.kind, "why": self.why, "fact": self.fact,
@@ -92,23 +96,33 @@ def candidates(state: Any, events: Sequence[Any], *, threshold: float = 0.55,
         out.append(Impulse("event", why, text, weight,
                            float(getattr(ev, "valence", 0.0) or 0.0)))
 
+    shared_threads = intent_mod.thread_shares_today(
+        state, now.date() if now is not None else datetime.now().date())
     for row in intent_mod.threads(state):
         if str(row.get("status") or "") != "active":
             continue
         title = str(row.get("title") or "")
         if not title:
             continue
+        tid = str(row.get("id") or "")
         progress = float(row.get("progress") or 0.0)
-        if progress >= 0.6:
+        # 只有真的接近尾声（>=85%）才说「快弄完了」；60% 就喊快完，还得磨好几个段
+        if progress >= 0.85:
+            bucket = "near_done"
+            if shared_threads.get(tid) == bucket:
+                continue
             out.append(Impulse(
                 "thread", "自己那件事快弄完了，想告诉你",
                 "「%s」已经弄了 %d 段，快要弄完了" % (title, int(row.get("segments") or 1)),
-                0.55 + 0.3 * progress, 0.3))
-        elif row.get("interrupted"):
+                0.50 + 0.25 * progress, 0.3, ref_id=tid, bucket=bucket))
+        elif row.get("interrupted") and progress >= 0.2:
+            bucket = "interrupted"
+            if shared_threads.get(tid) == bucket:
+                continue
             out.append(Impulse(
                 "thread", "被打断了，想说一句",
-                "「%s」做到一半被打断了，还差一点" % title,
-                0.62, -0.1))
+                "「%s」做了几段被打断了，这会儿还没弄完" % title,
+                0.56, -0.1, ref_id=tid, bucket=bucket))
 
     for row in intent_mod.wishes(state):
         if str(row.get("status") or "") not in ("todo", "dragging"):
@@ -179,6 +193,9 @@ def fallback(impulse: Impulse) -> str:
         return "对了，%s，你觉得呢？" % fact.replace("今天想：", "")
     if impulse.kind == "state":
         return fact + "。"
+    if impulse.kind == "photo":
+        # 拍照冲动只走 planner（由 planner 决定是否调绘图工具），绝不拿裸文字谎称拍了照
+        return ""
     return fact
 
 

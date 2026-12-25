@@ -15,7 +15,7 @@ from pydantic import field_validator
 
 from maibot_sdk import Field, PluginConfigBase
 
-CONFIG_VERSION = "1.2.0"
+CONFIG_VERSION = "1.3.0"
 
 
 def setting(label: str, **kwargs):
@@ -406,6 +406,32 @@ class VoiceSection(PluginConfigBase):
         description="每次真打算去校外吃时询问推荐的意愿，0 表示这次不问直接自己选。"
                     "主动说话开关、每日次数、免打扰和最短间隔仍照常生效。",
     )
+    money_ask_enabled: bool = setting(
+        "缺钱时主动找你要零花钱",
+        default=True,
+        description="余额低于设定线时，她会在合适的时机找你要点零花钱，说什么由规划器或模型现场组织，"
+                    "不是固定话术。仍受主动发言总开关、每日次数、上课免打扰和最短间隔约束。",
+    )
+    money_ask_threshold: float = setting(
+        "低于多少钱想着要钱",
+        default=120.0,
+        ge=10.0,
+        le=1000.0,
+        description="钱包余额低于这个数值时才会考虑开口要零花钱。",
+    )
+    money_ask_cooldown_hours: float = setting(
+        "两次要钱至少隔几小时",
+        default=20.0,
+        ge=2.0,
+        le=168.0,
+        description="开口要过一次钱后，间隔这么久才再提，避免一直缠着你要钱。",
+    )
+    money_gift_enabled: bool = setting(
+        "收你的转账和红包",
+        default=True,
+        description="开启后，你在私聊里明确说「给你转50」「发个红包50」这类带金额的话，钱会真的加进她的钱包；"
+                    "她刚要过钱时，你单独回一个金额数字也算数。疑问句、借钱和还钱话术不会误入账。",
+    )
     daily_limit: int = setting(
         "每日主动次数上限",
         default=6,
@@ -519,37 +545,36 @@ class OnlineSection(PluginConfigBase):
 
 
 class PhotoSection(PluginConfigBase):
-    """生活随拍：自由时间里想记录的时候，让绘图插件把「眼前一角」画出来发给你。"""
+    """生活随拍：把「想拍张照给 TA 看」交给 planner，由 planner 用绘图工具画出来并配话。"""
 
-    __ui_label__ = "拍照发图（联动绘图插件）"
+    __ui_label__ = "拍照发图（联动绘图插件 · planner 协同）"
 
     enabled: bool = setting(
         "生活随拍发给你",
         default=False,
-        description="开了之后，她自由时间的随拍会用「麦麦绘图」插件的联动接口画出来，"
-                    "直接发进你们的私聊。默认关闭；需要那边装好绘图插件、配好绘图平台并"
-                    "打开联动总开关才生效。",
+        description="开了之后，她遇到值得记录的瞬间会产生「想拍张照给你看」的主动开口趋势，"
+                    "交给 planner 判断是否调用麦麦绘图的 draw 工具画出来并配上话。"
+                    "默认关闭；需绘图插件已装好、开启聊天绘图工具 draw 且模型可用。",
     )
     daily_limit: int = setting(
-        "一天最多拍几张",
+        "一天最多递几次随拍",
         default=2,
         ge=0,
         le=6,
-        description="每天随拍张数上限，0 表示一张都不拍。生图有成本，别开太大。",
+        description="每天最多向 planner 递几次随拍趋势（planner 接过去判断是否真画），0 表示不递。生图有成本，别开太大。",
     )
     min_gap_minutes: int = setting(
-        "两张照片至少隔多久（分钟）",
+        "两次随拍趋势至少隔多久（分钟）",
         default=90,
         ge=10,
         le=480,
-        description="两次随拍的最短间隔，太密就像流水线。",
+        description="两次随拍趋势递交的最短间隔，太密就像流水线。",
     )
     use_self_reference: bool = setting(
-        "自拍走自我形象",
+        "自拍提醒用自我形象",
         default=True,
-        description="开着时，自拍类随拍会让绘图插件挂「自我参考图库」的形象图"
-                    "（需要先在绘图插件工作台上传形象图并开启自我参考）；"
-                    "没配好就只会画场景，不会报错打断生活。",
+        description="开着时，自拍类随拍趋势会提醒 planner 画她自己时开启自我参考"
+                    "（需要绘图插件工作台已上传形象图并开启自我参考）。",
     )
     selfie_chance: int = setting(
         "自拍占几张（百分比）",

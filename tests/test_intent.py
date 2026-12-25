@@ -260,8 +260,9 @@ def test_doing_social_activity_or_confirming_it_closes_a_dragging_wish():
     st = new_state()
     st.needs.mood = 0.3
     assert intent.ensure_wishes(st, "2026-12-12", random.Random(1))[0]["status"] == "todo"
+    # 社交念头按当天心情重生成（不再把昨晚的「正在做/拖着」机械拖过来），心情仍低则今天仍是 todo
     dragged = intent.ensure_wishes(st, "2026-12-13", random.Random(1))
-    assert len(dragged) == 1 and dragged[0]["status"] == "dragging" and dragged[0]["origin"] == "needs"
+    assert len(dragged) == 1 and dragged[0]["status"] == "todo" and dragged[0]["origin"] == "needs"
     ctx_day = ctx(day="2026-12-13", now_iso="2026-12-13T15:30:00")
     intent.settle(st, intent.Decision(tag="social", label="找人说话", action="聊了一会儿"),
                   ctx_day, random.Random(1))
@@ -435,8 +436,9 @@ def test_said_counter_resets_next_day():
 def test_impulses_come_from_threads_and_state_not_only_events():
     st = new_state()
     st.needs.fatigue = 0.85
+    # 线程「快弄完了」分享线已收紧到 >=0.85，这里用 0.9 验证接近收尾时会冒出冲动
     intent.settle(st, intent.Decision(tag="hobby", label="弄自己的爱好", title="那个没拼完的模型",
-                                      thread_id="hobby-x", progress=0.7),
+                                      thread_id="hobby-x", progress=0.9),
                   ctx(), random.Random(1))
     kinds = {imp.kind for imp in share.candidates(st, [], threshold=0.5)}
     assert {"thread", "state"} <= kinds
@@ -483,3 +485,68 @@ def test_parse_rejects_garbage():
     assert share.parse('{"send": "yes"}') is None
     assert share.parse('```json\n{"send": true, "text": "在吗"}\n```') == {
         "send": True, "text": "在吗"}
+
+
+# ---------------------------------------------------------------- 新闻时长、进度估算与待办去重
+
+def test_news_target_is_short_and_legacy_target_is_normalized():
+    targets = [intent._target_minutes("攒了一周的新闻", random.Random(s), "看新闻") for s in range(100)]
+    assert min(targets) >= 30 and max(targets) <= 50
+
+    st = new_state()
+    st.self_state.interests = {"看新闻": 0.95}
+    st.evolution["intent"] = {"threads": [{
+        "id": "t-news", "tag": "hobby", "title": "攒了一周的新闻", "interest": "看新闻",
+        "progress": 0.41, "segments": 2, "minutes": 165, "target_minutes": 420,
+        "status": "active", "last": "2026-12-12", "interrupted": False,
+    }]}
+    picked = None
+    for seed in range(200):
+        d = intent.decide(st, ctx(day="2026-12-13"), random.Random(seed))
+        if d.thread_id == "t-news":
+            picked, chosen_seed = d, seed
+            break
+    assert picked is not None, "旧的新闻线程应仍可被接续一次以收尾"
+    assert picked.target_minutes == 50 and picked.completed is True
+    intent.settle(st, picked, ctx(day="2026-12-13"), random.Random(chosen_seed))
+    assert intent.threads(st) == []
+
+
+def test_thread_wish_is_not_duplicated_by_yesterday_carryover():
+    st = new_state()
+    st.evolution["intent"] = {
+        "threads": [{
+            "id": "t-news", "tag": "hobby", "title": "攒了一周的新闻", "interest": "看新闻",
+            "progress": 0.41, "segments": 2, "minutes": 165, "target_minutes": 50,
+            "status": "active", "last": "2026-12-11", "interrupted": False,
+        }],
+        "wishes": [
+            # 旧存档里没有 thread_id 的同文案愿望也要按文案去重
+            {"id": "old-1", "day": "2026-12-11", "tag": "hobby",
+             "text": "接着弄「攒了一周的新闻」", "status": "todo",
+             "note": "还没做完", "origin": "thread"},
+            # 非线程来源的拖着事项仍正常保留
+            {"id": "old-2", "day": "2026-12-11", "tag": "chores",
+             "text": "把书桌收一下", "status": "todo", "note": "", "origin": "other"},
+        ],
+    }
+    rows = intent.ensure_wishes(st, "2026-12-12", random.Random(1))
+    same = [r for r in rows if r["text"] == "接着弄「攒了一周的新闻」"]
+    assert len(same) == 1
+    assert same[0]["thread_id"] == "t-news" and same[0]["note"] == "昨天就说了，今天还是没动"
+    dragged = [r for r in rows if r["status"] == "dragging"]
+    assert len(dragged) == 1 and dragged[0]["text"] == "把书桌收一下"
+
+
+def test_view_reports_target_minutes_and_estimated_total_segments():
+    st = new_state()
+    st.evolution["intent"] = {"threads": [{
+        "id": "m1", "tag": "hobby", "title": "那个没拼完的模型", "interest": "拼模型",
+        "progress": 0.41, "segments": 2, "minutes": 165, "target_minutes": 420,
+        "status": "active", "last": "2026-12-12",
+    }]}
+    t = intent.view(st, "2026-12-12")["thread"]
+    assert t["target_minutes"] == 420 and t["est_segments"] == 6
+    # 尚未攒出段数时给出 0，由前端退回旧文案
+    st.evolution["intent"]["threads"][0].update({"segments": 0, "progress": 0.0})
+    assert intent.view(st, "2026-12-12")["thread"]["est_segments"] == 0

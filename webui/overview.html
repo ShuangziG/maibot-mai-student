@@ -761,7 +761,12 @@ function intentCard(snap){
       '<div class="thread-ico">' + icon + "</div>" +
       '<div style="flex:1;min-width:0">' +
         "<h3>" + esc(thread.title) + "</h3>" +
-        '<div class="t-sub">已经第 ' + num(thread.segments, 1) + " 段 · 累计 " + num(thread.minutes, 0) +
+        '<div class="t-sub">' +
+          (num(thread.est_segments, 0) > 0
+            ? ("第 " + num(thread.segments, 1) + " 段 / 预计共 " + num(thread.est_segments, 0) + " 段")
+            : ("已经第 " + num(thread.segments, 1) + " 段")) +
+          " · 累计 " + num(thread.minutes, 0) +
+          (num(thread.target_minutes, 0) > 0 ? " / 约 " + num(thread.target_minutes, 0) : "") +
           " 分钟 · 完成 <span class=\"hl-m\">" + pct(thread.progress) + "%</span></div>" +
         '<div class="mini-bar"><i style="width:' + pct(thread.progress) + '%"></i></div>' +
         '<div class="why">为什么是它：<b>' + esc(thread.why) + "</b>" +

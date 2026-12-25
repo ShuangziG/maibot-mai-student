@@ -683,7 +683,7 @@ def test_observer_persists_immediately_then_throttles_saves(monkeypatch, tmp_pat
 def test_config_exposes_enabled_switch_with_bounded_limit():
     from config import (CONFIG_VERSION, WorldSection, VoiceSection, LLMSection,
                         difficulty_token, term_token)
-    assert CONFIG_VERSION == "1.2.0"
+    assert CONFIG_VERSION == "1.3.0"
     # 选择字段值即下拉框显示文字：默认值必须是中文，旧英文值不能回来
     assert WorldSection.difficulty == "普通"
     assert WorldSection.stage == "自动"

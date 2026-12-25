@@ -379,7 +379,7 @@ def dish_for_text(text: str) -> Optional[str]:
         return None
     # 明确否定的小句整句跳过：「不吃酸菜鱼，来碗牛肉面」只采纳后半句。
     clauses = [c for c in re.split(r"[，,。.!！?？;；\n]", raw)
-               if c and not any(no in c for no in ("不吃", "不想吃", "不要", "别给我", "不想要", "不喜欢"))]
+               if c and not any(no in c for no in ("不吃", "别吃", "别点", "别要", "不想吃", "不要", "别给我", "不想要", "不喜欢"))]
     for canonical, words in _DISH_WORDS:
         if any(any(word in clause for word in words) for clause in clauses):
             return canonical
@@ -398,6 +398,29 @@ def _recommend(text: str) -> Optional[_Dish]:
         if dish.name == canonical:
             return dish
     return None
+
+
+def custom_dish_price(name: str) -> float:
+    """词表外的用户推荐菜：按菜名特征给一个稳定的日常价位（不看随机数，两次计算一致）。"""
+    text = str(name or "")
+    if any(w in text for w in ("鱼", "牛肉", "虾", "排骨", "火锅", "烤肉", "牛腩")):
+        return 28.0
+    if any(w in text for w in ("面", "粉", "米线", "馄饨", "饺子", "水饺", "炒饭", "拌饭")):
+        return 17.0
+    if any(w in text for w in ("奶茶", "咖啡", "饼", "包", "串", "薯条", "炸鸡", "汉堡")):
+        return 14.0
+    return 20.0
+
+
+def recommend_dish(preferred: str) -> Optional[_Dish]:
+    """先把词表里的菜映射成菜单项；词表外但已通过食物审核的菜名按自定义小店菜收下。"""
+    hit = _recommend(preferred)
+    if hit is not None:
+        return hit
+    name = re.sub(r"\s+", "", str(preferred or "")).strip("，,。.!！？?；;：:、")
+    if not (2 <= len(name) <= 16):
+        return None
+    return _Dish(name, custom_dish_price(name), "街边小馆", "调味放重了点，吃到最后觉得有点腻")
 
 
 def _quality_of(r: Any) -> float:
@@ -710,7 +733,7 @@ def _secondary(state: Any, slot: Any, r: Any, at_home: bool, quality: float,
                preferred: str = "") -> Dict[str, Any]:
     money = _money_of(state)
     meal, label = _meal_of(slot)
-    recommended = _recommend(preferred)
+    recommended = recommend_dish(preferred)
     rec_fits = bool(recommended is not None and recommended.price + RESERVE <= money)
     difficulty = str(getattr(getattr(state, "meta", None), "difficulty", "normal") or "normal")
     boarding = clock_mod.is_boarding(clock_mod.normalize_difficulty(difficulty))
@@ -820,7 +843,7 @@ def _university(state: Any, slot: Any, r: Any, at_home: bool, quality: float,
     meal, label = _meal_of(slot)
     poor = money < _UNI_COMFORT[meal] + RESERVE
     reason_prefix = "生活费不多了" if poor else "卡里余额还够"
-    recommended = _recommend(preferred)
+    recommended = recommend_dish(preferred)
     rec_fits = bool(recommended is not None and recommended.price + RESERVE <= money)
 
     # 大学自己挑地方吃。周边小店覆盖平价简餐到川味小炒；手头宽裕出校门更勤，

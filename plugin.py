@@ -17,7 +17,6 @@ import inspect
 import logging
 import random
 import time
-import uuid
 from contextlib import suppress
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta
@@ -47,6 +46,7 @@ from .interfaces.webui import WebUI
 from .voice import activity as voice_activity
 from .voice import targets as voice_targets
 from .sim import meal_dialogue as meal_dialogue_mod
+from .sim import money_flow as money_flow_mod
 
 log = logging.getLogger(__name__)
 
@@ -98,11 +98,11 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         # 注意：这里不能叫 _hint_streams，否则会遮蔽同名方法 _hint_streams()
         self._hint_streams_cache: Optional[List[str]] = None
         self._hint_streams_cache_at: float = 0.0
-        # 生活随拍：绘图插件可用性探测缓存与最小间隔（账本落 state.evolution）
+        # 生活随拍：绘图插件可用性探测缓存与最近递出时间（账本落 state.evolution）
         self._photo_probe_done: bool = False
         self._photo_probe_ok: bool = False
+        self._photo_probe_at: float = 0.0
         self._photo_last_at: float = 0.0
-        self._photo_recovering: set[str] = set()
         # 人设与联网资料是表达层参考，不是硬规则；只在首次开局用来播种。
         self._persona: PersonaProfile = PersonaProfile()
         self._online: Optional[OnlineSearchClient] = None
@@ -151,6 +151,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         # 随拍的探测缓存作废：装好/卸掉绘图插件、改联动开关后下一拍重新探测
         self._photo_probe_done = False
         self._photo_probe_ok = False
+        self._photo_probe_at = 0.0
         log.info("配置已更新（scope=%s version=%s）", scope, version)
 
     async def _refresh_persona(self) -> None:
@@ -505,7 +506,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             self._last_saved_slots += int(getattr(result, "slots_done", 0) or 0)
 
         await self._maybe_speak(now, events)
-        await self._maybe_send_photo(now, events)
+        await self._maybe_ask_money(now)
 
     # ------------------------------------------------------------ 外食时商量一句
 
@@ -516,6 +517,10 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         state = self.world.state
         day_s, slot_id = day.isoformat(), str(getattr(slot, "id", "") or "")
         if meal_dialogue_mod.is_handled(state, day_s, slot_id):
+            return None
+        evo = getattr(state, "evolution", None)
+        early = evo.get("early_meal_slots") if isinstance(evo, dict) else None
+        if isinstance(early, dict) and ("%s|%s" % (day_s, slot_id)) in early:
             return None
         try:
             try:
@@ -560,6 +565,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                 outcome = "delegated" if row.get("decision") == "self" else "user_recommendation"
                 meal_dialogue_mod.finish(state, meal_id, outcome)
                 self._forget_meal_offer(meal_id)
+                self._queue_immediate_meal_settlement(row)
                 self._save()
                 return False
             status = str(row.get("status") or "")
@@ -572,6 +578,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                     # planner 没接或还没说出来，不能把后面的生活一直扣在饭点。
                     meal_dialogue_mod.finish(state, meal_id, "offer_not_confirmed")
                     self._forget_meal_offer(meal_id)
+                    self._queue_immediate_meal_settlement(row)
                     self._save()
                     return False
                 return True
@@ -580,27 +587,101 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                     due_at = float(row.get("deadline_at") or 0.0)
                 except (TypeError, ValueError, OverflowError):
                     due_at = 0.0
-                if ts >= due_at:
-                    meal_dialogue_mod.finish(state, meal_id, "waited_five_minutes_self_choice")
+                slot_end_ts = self._meal_slot_end_ts(row)
+                nearly_over = slot_end_ts is not None and ts >= slot_end_ts - 360.0
+                if ts >= due_at or nearly_over:
+                    outcome = "slot_ending_self_choice" if nearly_over and ts < due_at else "waited_five_minutes_self_choice"
+                    meal_dialogue_mod.finish(state, meal_id, outcome)
+                    self._forget_meal_offer(meal_id)
+                    self._queue_immediate_meal_settlement(row)
                     self._save()
                     return False
                 if meal_dialogue_mod.due_nudge(row, ts):
                     stream_id = str(row.get("stream") or "")
                     if stream_id:
                         try:
-                            await self.ctx.send.text(meal_dialogue_mod.nudge_line(state, row), stream_id)
-                            meal_dialogue_mod.mark_nudged(state, meal_id, ts)
-                            self._save()
+                            text = await self._compose_meal_nudge(row)
+                            if text:
+                                await self.ctx.send.text(text, stream_id)
+                                meal_dialogue_mod.mark_nudged(state, meal_id, ts)
+                                self._save()
                         except Exception:  # noqa: BLE001 - 催一次失败不挡住到点自选
                             log.debug("外食提醒发送失败", exc_info=True)
                 return True
             meal_dialogue_mod.finish(state, meal_id, "unknown_state")
             self._forget_meal_offer(meal_id)
+            self._queue_immediate_meal_settlement(row)
             self._save()
             return False
         except Exception:  # noqa: BLE001 - 状态坏了也必须让这顿能继续
             log.exception("外食等待状态处理失败，放行本轮")
             return False
+
+    def _queue_immediate_meal_settlement(self, row: Dict[str, Any]) -> None:
+        """问推荐一结束就立刻把这顿结掉，不等 slot_end——这样日程记录和身体轮询都能拿到真吃的菜。"""
+        engine = getattr(self.world, "engine", None)
+        fn = getattr(engine, "queue_meal_settlement", None)
+        if not callable(fn) or not isinstance(row, dict):
+            return
+        try:
+            fn(str(row.get("day") or "")[:10], str(row.get("slot_id") or ""))
+        except Exception:  # noqa: BLE001 - 入队失败时引擎仍会在正常时段末结算
+            log.debug("外食立即结算入队失败", exc_info=True)
+
+    def _meal_slot_end_ts(self, row: Dict[str, Any]) -> Optional[float]:
+        engine = getattr(self.world, "engine", None)
+        slots_fn = getattr(engine, "_slots", None)
+        plan_fn = getattr(engine, "_plan_kind", None)
+        bounds_fn = getattr(engine, "_bounds", None)
+        if not (callable(slots_fn) and callable(plan_fn) and callable(bounds_fn)):
+            return None
+        try:
+            from datetime import date as _date
+            day = _date.fromisoformat(str(row.get("day") or "")[:10])
+            slots = slots_fn(day, plan_fn(day), bounds_fn(day))
+            sid = str(row.get("slot_id") or "")
+            slot = next((s for s in slots if str(getattr(s, "id", "")) == sid), None)
+            if slot is None:
+                return None
+            from datetime import time as _time
+            end = datetime.combine(day, _time(0, 0)) + timedelta(minutes=int(getattr(slot, "end_min")))
+            return end.timestamp()
+        except Exception:  # noqa: BLE001 - 算不出来就不启用这条保护
+            return None
+
+    async def _compose_meal_nudge(self, row: Dict[str, Any]) -> str:
+        """催问优先交给模型现编一句口语；模型没开或没说好才退回三句兜底文案。"""
+        state = self.world.state
+        fallback = meal_dialogue_mod.nudge_line(state, row)
+        try:
+            if not bool(getattr(getattr(self.config, "llm", None), "enabled", False)):
+                return fallback
+            from .voice import share as share_mod
+        except (ImportError, AttributeError):  # noqa: BLE001
+            try:
+                from voice import share as share_mod
+            except ImportError:
+                return fallback
+        try:
+            n = getattr(state, "needs", None)
+            hunger = float(getattr(n, "hunger", 0.6) or 0.6)
+            meal_name = str(row.get("label") or row.get("meal") or "这一顿")
+            fact = ("之前发消息问对方%s吃什么比较好，对方一直没回，已经等了一会儿，想顺口催他一下。"
+                    % meal_name)
+            why = "肚子有点饿了，不想一个人干等；语气自然点，像平时聊天随口催一句，别凶也别阴阳怪气。" if hunger < 0.45 else "想快点定下来这顿吃什么，语气随意自然一点。"
+            impulse = share_mod.Impulse(kind="event", why=why, fact=fact)
+            raw = await share_mod._call(
+                lambda: self._llm_generate(share_mod.build_prompt(impulse, state), self.config.llm.task_for("polish")),
+                float(getattr(self.config.llm, "timeout_seconds", 12.0) or 12.0),
+            )
+            data = share_mod.parse(raw)
+            if data and data.get("send"):
+                text = str(data.get("text") or "").strip()
+                if 4 <= len(text) <= 60 and "\n" not in text and not meal_dialogue_mod.has_nonfood_word(text):
+                    return text
+        except Exception:  # noqa: BLE001 - 模型不可用就用兜底句
+            log.debug("外食催问模型生成失败，退回兜底文案", exc_info=True)
+        return fallback
 
     async def _offer_meal_choice(self, now: datetime) -> bool:
         """本来可能外食时，按意愿和原有主动发言门槛问一句推荐。True 表示已问/已递出。"""
@@ -751,6 +832,28 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         except Exception:  # noqa: BLE001
             log.debug("想说的话没算出来，本轮不说", exc_info=True)
             return
+        # 生活随拍（方案 B）：不自己发裸图，把「想拍张照给 TA 看」并进 planner 趋势候选。
+        # 已走过上面 share_mod.gate（proactive_enabled / 作息 / 课堂免打扰 / 每日发言额度）。
+        try:
+            photo_impulse = await self._photo_impulse(now, events, threshold=threshold)
+        except Exception:  # noqa: BLE001
+            log.debug("随拍冲动没算出来，本轮只走普通分享", exc_info=True)
+            photo_impulse = None
+        if photo_impulse is not None:
+            merged = False
+            ptext = str(getattr(photo_impulse, "event_text", "") or "")
+            impulses = list(impulses)
+            for idx, existing in enumerate(impulses):
+                if (str(getattr(existing, "kind", "") or "") == "event"
+                        and ptext and ptext in str(getattr(existing, "fact", "") or "")):
+                    # 同一件事别拆成两股互相打架的冲动：直接把它升级成「带随拍趋势」的那份
+                    photo_impulse.weight = max(float(existing.weight), float(photo_impulse.weight)) + 0.02
+                    impulses[idx] = photo_impulse
+                    merged = True
+                    break
+            if not merged:
+                impulses.append(photo_impulse)
+            impulses.sort(key=lambda item: -float(item.weight))
         if not impulses:
             return
 
@@ -781,7 +884,13 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         # 怎么说由 planner 判断。宿主没接这个通道时退回自己润色直发。
         if bool(getattr(cfg, "planner_trigger", True)):
             if await self._trigger_planner_speech(targets, impulse, now):
+                self._note_offered_impulse(impulse, now)
                 return
+
+        # 随拍冲动只走 planner（由 planner 决定是否调 draw 工具画图并配话）：
+        # planner 没接时绝不退回直发文字谎称「给你拍了张照」。
+        if str(getattr(impulse, "kind", "") or "") == "photo":
+            return
 
         try:
             text = await share_mod.decide(
@@ -838,8 +947,27 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                                now.replace(microsecond=0).isoformat(), now.date())
         if str(getattr(impulse, "kind", "") or "") == "wish":
             intent_mod.complete_social_wish(self.world.state, now.date(), note="说过了")
+        if str(getattr(impulse, "kind", "") or "") == "thread":
+            intent_mod.mark_thread_shared(
+                self.world.state, str(getattr(impulse, "ref_id", "") or ""),
+                str(getattr(impulse, "bucket", "") or "shared"), now.date())
         self._said_today += 1
         self._save()
+
+    def _note_offered_impulse(self, impulse: Any, now: datetime) -> None:
+        """趋势已递交给 planner：记线程分享去重 / 随拍当日次数与间隔。"""
+        kind = str(getattr(impulse, "kind", "") or "")
+        if kind == "thread" and self.world is not None:
+            try:
+                from .core import intent as intent_mod
+            except ImportError:  # pragma: no cover - 单测以插件目录为根
+                from core import intent as intent_mod
+            intent_mod.mark_thread_shared(
+                self.world.state, str(getattr(impulse, "ref_id", "") or ""),
+                str(getattr(impulse, "bucket", "") or "shared"), now.date())
+            self._save()
+        elif kind == "photo":
+            self._note_photo_trend(impulse, now)
 
     async def _trigger_planner_speech(self, targets: List[str], impulse: Any,
                                       now: Optional[datetime] = None) -> bool:
@@ -856,12 +984,20 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         trigger = getattr(getattr(maisaka, "proactive", None), "trigger", None)
         if not callable(trigger):
             return False
+        kind = str(getattr(impulse, "kind", "") or "share")
+        reason = trend.trigger_reason(getattr(impulse, "why", ""),
+                                      getattr(impulse, "fact", ""))
+        hint = str(getattr(impulse, "hint", "") or "").strip()
+        if hint:
+            reason = reason.rstrip("。") + "。" + hint
+        if kind == "photo":
+            # 对宿主来说仍是「分享」意图；画图细节放在 reason 趋势里由 planner 自己判断
+            kind = "share"
         try:
             result = await trigger(
                 stream_id=targets[0],
-                intent=str(getattr(impulse, "kind", "") or "share"),
-                reason=trend.trigger_reason(getattr(impulse, "why", ""),
-                                            getattr(impulse, "fact", "")),
+                intent=kind,
+                reason=reason,
             )
         except Exception:  # noqa: BLE001 - 通道不在就退回老路径
             log.debug("proactive.trigger 没递出去，退回自己润色直发", exc_info=True)
@@ -888,10 +1024,10 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                  str(getattr(impulse, "fact", "") or getattr(impulse, "why", ""))[:50])
         return True
 
-    # ------------------------------------------------------------ 生活随拍（联动绘图插件）
+    # ------------------------------------------------------------ 生活随拍（联动绘图插件 · 方案 B）
 
     def _photo_ledger(self) -> Dict[str, Any]:
-        """随拍账本：挂在 state.evolution 上，随 _save 落盘（request_id 必须先持久化）。"""
+        """随拍账本：挂在 state.evolution 上，随 _save 落盘，记录当天递出的随拍趋势次数与画面。"""
         evolution = getattr(self.world.state, "evolution", None)
         if not isinstance(evolution, dict):
             return {"date": "", "count": 0, "recent": []}
@@ -901,178 +1037,122 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             evolution["photo_ledger"] = ledger
         return ledger
 
-    async def _maybe_send_photo(self, now: datetime, events: List[LifeEvent]) -> None:
-        """自由时间的随拍：挑事件 → 拼画面 → 交给绘图插件，即发即忘。
+    def _photo_planner_channel_ready(self) -> bool:
+        """随拍依赖 planner 现场判断并调 draw 工具；planner 通道不在就不产生随拍冲动。"""
+        voice_cfg = getattr(self.config, "voice", None)
+        if not bool(getattr(voice_cfg, "planner_trigger", True)):
+            return False
+        maisaka = getattr(self.ctx, "maisaka", None)
+        return callable(getattr(getattr(maisaka, "proactive", None), "trigger", None))
 
-        开关默认关；绘图插件不可用、没配投递目标、到量了，都只是这次没拍。
+    async def _photo_impulse(self, now: datetime, events: List[LifeEvent],
+                             threshold: float = 0.55) -> Any:
+        """把「刚碰到值得记录的一角，想拍张照给 TA 看」做成一股 planner 趋势（不直发图）。
+
+        只在 planner 通道可用时产生；同一天同一条画面不重复递；受 `[photo]` 每日上限和
+        最小间隔约束（重启后从账本最近一行恢复间隔）。外层 `_maybe_speak` 已先过
+        `voice.proactive_enabled` 和 `share.gate`。
         """
+        try:
+            from .voice import share as share_mod
+        except ImportError:  # pragma: no cover - 单测以插件目录为根
+            from voice import share as share_mod
+
         cfg = self.config.photo
         if not getattr(cfg, "enabled", False) or self.world is None:
-            return
-        if not self._photo_probe_done:
-            self._photo_probe_ok = await drawing_bridge.available(self.ctx)
-            self._photo_probe_done = True
-            if not self._photo_probe_ok:
-                log.info("绘图插件不可用或联动开关未开，生活随拍停用")
-        if not self._photo_probe_ok:
-            return
-        # 恢复不受「今天新拍照已够量 / 这一拍没可拍事件」影响，只要桥在线就按原键续查
-        self._schedule_photo_recovers()
+            return None
+        if not self._photo_planner_channel_ready():
+            return None
+
         day = now.date().isoformat()
         ledger = self._photo_ledger()
         if str(ledger.get("date") or "") != day:
             ledger["date"] = day
             ledger["count"] = 0
-        # 账本 recent 跨天保留：隔夜还没确认回执的单子不能被跨天清空丢掉
-        recent = ledger.get("recent")
-        if isinstance(recent, list) and len(recent) > 20:
-            del recent[:-20]
-        picked = drawing_bridge.pick_photo_event(events)
-        if picked is None:
-            return
         limit = max(0, int(getattr(cfg, "daily_limit", 2) or 0))
         if int(ledger.get("count") or 0) >= limit:
-            return
+            return None
+
+        recent = ledger.get("recent") if isinstance(ledger.get("recent"), list) else []
+        last_at = self._photo_last_at
+        if last_at <= 0.0:
+            for row in reversed(recent):
+                if not isinstance(row, dict):
+                    continue
+                try:
+                    last_at = max(last_at, datetime.fromisoformat(str(row.get("at") or "")).timestamp())
+                except (TypeError, ValueError, OverflowError):
+                    continue
+            self._photo_last_at = last_at
         gap_minutes = max(1, int(getattr(cfg, "min_gap_minutes", 90) or 90))
-        if now.timestamp() - self._photo_last_at < gap_minutes * 60:
-            return
-        targets = await self._speech_targets()
-        if not targets:
-            return  # 没有能收图的私聊，宁可不发也不乱投
+        if now.timestamp() - last_at < gap_minutes * 60:
+            return None
+
+        # 探测结果只短时缓存（可用 5 分钟、不可用 2 分钟）：避免开机时绘图插件还没就绪
+        # 或用户后来才配好绘图平台/开关时，负结果被永久缓存、整局都不再重试。
+        probe_at = float(getattr(self, "_photo_probe_at", 0.0) or 0.0)
+        probe_ttl = 300.0 if self._photo_probe_ok else 120.0
+        if not self._photo_probe_done or (probe_at > 0 and time.time() - probe_at > probe_ttl):
+            self._photo_probe_ok = await drawing_bridge.available(self.ctx)
+            self._photo_probe_done = True
+            self._photo_probe_at = time.time()
+            if not self._photo_probe_ok:
+                log.info("绘图插件暂不可用、未配置模型或未开联动 API，生活随拍暂不递趋势（稍后自动重试探测）")
+        if not self._photo_probe_ok:
+            return None
+
+        picked = drawing_bridge.pick_photo_event(events)
+        if picked is None:
+            return None
         kind, text = picked
+        for row in recent:
+            if (isinstance(row, dict) and str(row.get("at") or "")[:10] == day
+                    and str(row.get("text") or "") == text):
+                return None  # 同一件事今天已经递过一次随拍趋势，不再重复
+
         use_self = bool(getattr(cfg, "use_self_reference", True))
         selfie_chance = min(1.0, max(0.0, int(getattr(cfg, "selfie_chance", 30) or 0) / 100.0))
-        prompt, is_selfie = drawing_bridge.build_prompt(
-            kind, text, random.random(), selfie_chance)
-        if is_selfie and not use_self:
-            return  # 这次想自拍但自我形象没开：不硬画，等下一个场景
-        request_id = uuid.uuid4().hex
-        recent = ledger.setdefault("recent", [])
-        if not isinstance(recent, list):
-            recent = []
-            ledger["recent"] = recent
-        row: Dict[str, Any] = {"request_id": request_id, "at": now.isoformat(),
-                               "kind": kind, "selfie": bool(is_selfie),
-                               "status": "submitting", "counted": False}
-        recent.append(row)
+        scene_desc, is_selfie = drawing_bridge.build_prompt(
+            kind, text, random.random(), selfie_chance if use_self else 0.0)
+        is_selfie = bool(is_selfie and use_self)
+
+        if is_selfie:
+            fact = "她想给 TA 拍一张自拍（她自己出镜），分享刚才发生的事：%s。画面感觉：%s" % (text, scene_desc)
+            ref_hint = ("这张是自拍/她自己出镜，可在 draw 的 reference_options 参数里传 "
+                        "{\"self_reference\": \"required\", \"material_sources\": []}"
+                        "（self_reference 放在 reference_options 里，不要当 draw 顶层参数；需绘图插件已开启自我参考）")
+        else:
+            fact = "她想给 TA 拍张生活随手拍，分享刚才发生的事：%s。画面感觉：%s" % (text, scene_desc)
+            ref_hint = "这张拍的是眼前景物或生活一角，不画她自己"
+        hint = (
+            "这是随拍分享趋势：如果她想把这一幕用图给 TA 看，可调用绘图插件的聊天工具 draw 把画面画出来"
+            "（她会按工具 schema 写具体绘图 prompt），draw 工具投递后再自然配一句想说的话；%s。"
+            "注意：只有 draw 真的调用/发出图了才算发了图；draw 不可用或她决定不画时，只聊这件事本身，"
+            "绝不要声称「我刚拍了照」「给你发张图」。" % ref_hint
+        )
+        return share_mod.Impulse(
+            "photo", "刚碰到挺有意思的一角，想拍下来给 TA 看看", fact,
+            weight=max(float(threshold) + 0.08, 0.64), valence=0.2, hint=hint,
+            event_text=text)
+
+    def _note_photo_trend(self, impulse: Any, now: datetime) -> None:
+        """随拍趋势成功递给 planner 后记账：计入当日随拍次数与最小间隔（不重复扣）。"""
+        day = now.date().isoformat()
+        ledger = self._photo_ledger()
+        if str(ledger.get("date") or "") != day:
+            ledger["date"] = day
+            ledger["count"] = 0
+        ledger["count"] = int(ledger.get("count") or 0) + 1
+        recent = ledger.get("recent") if isinstance(ledger.get("recent"), list) else []
+        recent.append({
+            "at": now.isoformat(),
+            "status": "planner_trend",
+            "text": str(getattr(impulse, "event_text", "") or "") or str(getattr(impulse, "fact", "") or "")[:120],
+        })
         del recent[:-20]
+        ledger["recent"] = recent
         self._photo_last_at = now.timestamp()
         self._save()
-        self._tasks.append(asyncio.create_task(
-            self._photo_submit(prompt=prompt, stream_id=targets[0],
-                               request_id=request_id, selfie=bool(is_selfie),
-                               row=row)))
-
-    async def _photo_submit(self, *, prompt: str, stream_id: str,
-                            request_id: str, selfie: bool,
-                            row: Dict[str, Any]) -> None:
-        """后台提交一次随拍。结果只记日志和账本，绝不换键重提；未知回执留给 recover 原键找回。"""
-        result = await drawing_bridge.submit_photo(
-            self.ctx, prompt=prompt, stream_id=stream_id, request_id=request_id,
-            selfie=selfie, self_tags=[])
-        now_ts = time.time()
-        if isinstance(row, dict):
-            status = str(result.get("status") or "unknown")
-            row["status"] = status
-            if result.get("task_id"):
-                row["task_id"] = result["task_id"]
-            if result.get("error"):
-                row["error"] = result["error"]
-            if status == "submission_unknown":
-                row["recover_attempts"] = 0
-                row["next_recover_at"] = now_ts + 60.0
-                row["recover_until"] = now_ts + 45 * 60.0
-                row["recover_exhausted"] = False
-        if result.get("ok"):
-            if self.world is not None:
-                ledger = self._photo_ledger()
-                ledger["count"] = int(ledger.get("count") or 0) + 1
-            if isinstance(row, dict):
-                row["counted"] = True
-            log.info("随拍已交给绘图插件（%s），生成后直接投递到私聊", result.get("status"))
-        else:
-            log.warning("随拍没递出去（%s）：%s", result.get("status"),
-                        result.get("error"))
-        self._save()
-
-    def _schedule_photo_recovers(self, max_attempts: int = 5) -> int:
-        """把到点的 `submission_unknown` 行排进后台原键恢复；同一 request_id 同时只跑一个。"""
-        if self.world is None:
-            return 0
-        if not isinstance(getattr(self, "_photo_recovering", None), set):
-            self._photo_recovering = set()
-        ledger = self._photo_ledger()
-        recent = ledger.get("recent")
-        if not isinstance(recent, list):
-            return 0
-        now_ts = time.time()
-        spawned = 0
-        changed = False
-        for row in list(recent):
-            if not isinstance(row, dict) or row.get("status") != "submission_unknown":
-                continue
-            if row.get("recover_exhausted"):
-                continue
-            rid = str(row.get("request_id") or "").strip()
-            if not rid or rid in self._photo_recovering:
-                continue
-            attempts = int(row.get("recover_attempts") or 0)
-            if attempts >= max_attempts:
-                row["recover_exhausted"] = True
-                changed = True
-                continue
-            if "recover_until" not in row:
-                row["recover_until"] = now_ts + 45 * 60.0
-            if now_ts > float(row.get("recover_until") or 0):
-                row["recover_exhausted"] = True
-                changed = True
-                continue
-            if now_ts < float(row.get("next_recover_at") or 0):
-                continue
-            row["recover_attempts"] = attempts + 1
-            row["next_recover_at"] = now_ts + 150.0
-            self._photo_recovering.add(rid)
-            self._tasks.append(asyncio.create_task(
-                self._photo_recover_task(row=row, request_id=rid)))
-            spawned += 1
-            changed = True
-        if changed:
-            self._save()
-        return spawned
-
-    async def _photo_recover_task(self, *, row: Dict[str, Any],
-                                  request_id: str, max_attempts: int = 5) -> Dict[str, Any]:
-        """执行一次原键 recover；找到任务只按「尚未计过数」补计一次名额，绝不重提。"""
-        res: Dict[str, Any] = {}
-        try:
-            res = await drawing_bridge.recover_photo(
-                self.ctx, request_id=request_id, wait_seconds=30.0)
-            if not isinstance(res, dict):
-                res = {}
-            if res.get("task_id"):
-                row["task_id"] = str(res["task_id"])
-            if res.get("done"):
-                row["status"] = str(res.get("status") or "completed")
-                row["recover_done"] = True
-                ledger = self._photo_ledger()
-                row_day = str(row.get("at") or "")[:10]
-                if (not row.get("counted")) and res.get("found") and row_day == str(ledger.get("date") or ""):
-                    ledger["count"] = int(ledger.get("count") or 0) + 1
-                    row["counted"] = True
-            elif int(row.get("recover_attempts") or 0) >= max_attempts or time.time() > float(row.get("recover_until") or 0):
-                row["recover_exhausted"] = True
-            err_code = str(res.get("error_code") or "")
-            err_msg = str(res.get("error") or "")
-            if res.get("found"):
-                row.pop("recover_error", None)
-            else:
-                row["recover_error"] = err_code or err_msg
-            log.info("随拍原键恢复（%s）：status=%s found=%s done=%s",
-                     request_id[:12], row.get("status"), bool(res.get("found")), bool(res.get("done")))
-            return res
-        finally:
-            self._photo_recovering.discard(request_id)
-            self._save()
 
     # ------------------------------------------------------------ 现状注入
 
@@ -1378,12 +1458,178 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             if not text:
                 return
             now = datetime.now().replace(microsecond=0)
-            result = meal_dialogue_mod.record_answer(state, text, now.timestamp())
+            llm_cfg = getattr(self.config, "llm", None)
+            llm_on = bool(getattr(llm_cfg, "enabled", False))
+            gen = None
+            if llm_on:
+                default_task = str(llm_cfg.task_for("polish")) if hasattr(llm_cfg, "task_for") else ""
+
+                async def _gen(prompt: str, _tn: str = default_task) -> str:
+                    return await self._llm_generate(prompt, _tn or "utils")
+
+                gen = _gen
+            parsed = await meal_dialogue_mod.parse_recommendation_smart(
+                text, generate=gen, enabled=llm_on)
+            result = meal_dialogue_mod.record_dish_or_delegate(state, parsed, now.timestamp())
             if result != "none":
                 self._save()
                 log.info("外食推荐已收到（%s）：这一顿按答复来", result)
         except Exception:  # noqa: BLE001 - 闲聊接收失败不能挡住正常对话
             log.debug("外食推荐答复处理失败", exc_info=True)
+
+    # ------------------------------------------------------------ 零花钱：要钱与收钱
+
+    async def _maybe_ask_money(self, now: datetime) -> None:
+        """余额低于阈值、不在商量某顿饭时，按原有主动发言门槛找用户要零花钱（说什么交给 planner/LLM）。"""
+        if self.world is None or not getattr(getattr(self.config, "world", None), "enabled", True):
+            return
+        cfg = self.config.voice
+        if not bool(getattr(cfg, "money_ask_enabled", True)):
+            return
+        state = self.world.state
+        if meal_dialogue_mod.pending(state) is not None:
+            return
+        try:
+            threshold = float(getattr(cfg, "money_ask_threshold", 120.0) or 120.0)
+            cooldown_h = float(getattr(cfg, "money_ask_cooldown_hours", 20.0) or 20.0)
+            if not money_flow_mod.should_ask(state, now, threshold=threshold, cooldown_hours=cooldown_h):
+                return
+        except (TypeError, ValueError):
+            return
+
+        try:
+            slot_kind = str(((self.world.engine.snapshot(now) or {}).get("now") or {}).get("kind") or "")
+        except Exception:  # noqa: BLE001
+            slot_kind = ""
+        try:
+            from .voice import share as share_mod
+            blocked = share_mod.gate(state, cfg, now, slot_kind=slot_kind,
+                                     quiet_in_class=bool(getattr(cfg, "quiet_in_class", True)))
+        except Exception:  # noqa: BLE001
+            return
+        if blocked or not self._attempt_ready(now, cfg):
+            return
+        targets = await self._speech_targets()
+        if not targets:
+            return
+
+        fact, why = money_flow_mod.ask_fact_and_why(state)
+        impulse = share_mod.Impulse(kind="event", fact=fact, why=why)
+        if bool(getattr(cfg, "planner_trigger", True)):
+            try:
+                if await self._trigger_planner_speech(targets, impulse, now):
+                    money_flow_mod.mark_asked(state, now)
+                    self._save()
+                    return
+            except Exception:  # noqa: BLE001 - planner 通道失败退回本地模型润色直发
+                log.debug("要钱趋势递给 planner 失败", exc_info=True)
+
+        try:
+            text = await self._compose_money_ask_text(state, fact)
+            if not text:
+                return
+            sent = 0
+            for stream_id in targets:
+                try:
+                    await self.ctx.send.text(text, stream_id)
+                    sent += 1
+                except Exception:  # noqa: BLE001
+                    log.debug("要钱消息发送失败（%s）", stream_id, exc_info=True)
+            if sent:
+                self._note_said(text, impulse, now)
+                money_flow_mod.mark_asked(state, now)
+                self._save()
+        except Exception:  # noqa: BLE001 - 模型没生成好就等下一轮，不硬发固定话术
+            log.debug("要钱消息生成失败", exc_info=True)
+
+    async def _compose_money_ask_text(self, state: Any, fact: str) -> str:
+        if not bool(getattr(getattr(self.config, "llm", None), "enabled", False)):
+            return ""
+        prompt = "\n".join([
+            "你在给一个你在乎、平时会聊日常的人发微信。你零花钱快花完了，想主动跟他要点钱应急。",
+            "要求：用你自己平时的口语，像真人随口撒娇或吐槽一句穷，别端着、别写小作文、别列清单；",
+            "只说一句话（10~50字），不要解释你是在扮演，不要出现括号或舞台动作，不要每次都用同一个开头。",
+            "想法背景：%s" % fact,
+            "只输出你要发出去的那句话本身。",
+        ])
+        try:
+            task = str(self.config.llm.task_for("polish"))
+            raw = await self._llm_generate(prompt, task)
+        except Exception:  # noqa: BLE001
+            return ""
+        text = str(raw or "").strip().strip('"“”')
+        if not (6 <= len(text) <= 60) or "\n" in text or "{" in text or "}" in text:
+            return ""
+        return text
+
+    @HookHandler(
+        "chat.receive.after_process",
+        name="mai_student_money_gift",
+        description="私聊里对方明确转账/发红包给她时，把这笔钱真正记进她的零花钱余额",
+        mode=HookMode.OBSERVE,
+        error_policy=ErrorPolicy.SKIP,
+    )
+    async def record_money_gift(self, message: Optional[Dict[str, Any]] = None,
+                                **kwargs: Any) -> None:
+        try:
+            if self.world is None or not getattr(getattr(self.config, "world", None), "enabled", True):
+                return
+            if not bool(getattr(self.config.voice, "money_gift_enabled", True)):
+                return
+            msg = message if isinstance(message, dict) else kwargs.get("message")
+            if not isinstance(msg, dict) or msg.get("is_notify"):
+                return
+            info = msg.get("message_info") if isinstance(msg.get("message_info"), dict) else {}
+            if info.get("group_info"):
+                return
+            chat_type = str(msg.get("chat_type") or info.get("chat_type") or "").strip().lower()
+            if chat_type and chat_type != "private":
+                return
+            stream_id = str(msg.get("session_id") or msg.get("stream_id") or "").strip()
+            if not stream_id:
+                return
+            user_info = info.get("user_info") if isinstance(info.get("user_info"), dict) else {}
+            sender = str(user_info.get("user_id") or "").strip()
+            raw_target = str(getattr(self.config.voice, "target_qq", "") or "").strip()
+            if raw_target:
+                qqs = voice_targets.parse_qqs(raw_target)
+                if not sender or not qqs or sender not in qqs:
+                    return
+            if stream_id not in await self._hint_streams():
+                return
+            text = meal_dialogue_mod.message_text(msg)
+            if not text:
+                return
+            now = datetime.now().replace(microsecond=0)
+            ts = now.timestamp()
+            state = self.world.state
+            amount = money_flow_mod.parse_gift_amount(
+                text, after_ask=money_flow_mod.in_reply_window(state, ts))
+            if amount is None:
+                return
+            msg_id = str(msg.get("message_id") or msg.get("id") or "")
+            if money_flow_mod.is_duplicate(state, text, ts, msg_id):
+                return
+            res = money_flow_mod.apply_gift(state, amount, now, text, msg_id)
+            try:
+                append_event_log(self._data_dir, [res["row"]], at=now)
+            except Exception:  # noqa: BLE001
+                log.debug("收钱事件日志写入失败", exc_info=True)
+            self._save()
+            log.info("收到用户转账零花钱 %g 元，当前余额 %g", res["amount"], res["money"])
+
+            # 收了钱自然回一句：走模型现场组织，模型没开或没说好就安静收下。
+            if bool(getattr(getattr(self.config, "llm", None), "enabled", False)):
+                prompt = ("对方刚给你转了 %g 元零花钱（现在你钱包里约有 %g 元），你开心地用平时说话的语气"
+                          "给他回一句微信，一句话（8~40字），别用括号写动作，别复读转账数字格式。" % (res["amount"], res["money"]))
+                try:
+                    reply = str(await self._llm_generate(prompt, str(self.config.llm.task_for("polish"))) or "").strip()
+                    if 4 <= len(reply) <= 60 and "\n" not in reply and "{" not in reply:
+                        await self.ctx.send.text(reply, stream_id)
+                except Exception:  # noqa: BLE001
+                    log.debug("收钱回话生成失败，已静默入账", exc_info=True)
+        except Exception:  # noqa: BLE001 - 收钱失败不挡正常聊天
+            log.debug("转账入账处理失败", exc_info=True)
 
     @HookHandler(
         "chat.receive.after_process",
