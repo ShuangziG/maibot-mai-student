@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="https://raw.githubusercontent.com/ShuangziG/maibot-mai-student/main/icon.png" width="128" alt="麦麦生活-可能是学生 插件图标">
+
 # 麦麦生活-可能是学生｜学生生活模拟插件
 
 [![Release](https://img.shields.io/github/v/release/ShuangziG/maibot-mai-student?label=Release&color=7ba989)](https://github.com/ShuangziG/maibot-mai-student/releases)
