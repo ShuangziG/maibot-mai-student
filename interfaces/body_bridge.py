@@ -41,7 +41,7 @@ BODY_ID = "maibot-body-emulator"
 _ID_CANDIDATES = (BODY_ID, "local." + BODY_ID, "plugin." + BODY_ID)
 
 #: 写入时自报的 source，身体那边的审计字段（便于在它日志里认出是谁写的）
-SOURCE = "maibot-student-life"
+SOURCE = "maibot-mai-student"
 
 #: 单次 RPC 的等待上限。宿主自己的超时比这个宽，这里先断，免得拖住一整轮结算。
 #: 单次 RPC 超时（秒）。3 秒太紧：身体在启动/推进仿真时一次调用能拖到 5 秒以上，
@@ -653,7 +653,7 @@ class BodyBridge:
             self._sent.pop(next(iter(self._sent)), None)
 
     async def report_environment(self, indoor: Any, location: str = "",
-                                 *, source: str = "maibot-student-life",
+                                 *, source: str = "maibot-mai-student",
                                  request_id: str = "") -> Dict[str, Any]:
         """告诉身体「她现在是室内还是室外、在哪」。
 

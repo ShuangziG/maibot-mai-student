@@ -4,7 +4,7 @@
 > 功能与配置说明见 [README](README.md)；版本号遵循只加字段、不删旧字段的兼容原则，存档 `schema_version` 仍为 `1`。
 
 
-## v1.4.0（2026-12-27，拟稿）
+## v1.4.0（2026-12-27）
 
 > 本版是 GitHub 已发布正式版 **v1.2.0 → v1.3.0** 线上的下一个版本，v1.4.0 为进行中的版本号，条目随改动续写。版本号与 `CONFIG_VERSION` 统一为 **1.4.0**，存档 `schema_version` 仍为 `1`。**配置零新增、零删除、零改名**：`[wake]`、`[voice]` 等全部字段名与默认值原样保留，旧 config.toml 直接沿用。
 
@@ -27,8 +27,37 @@
 ### 测试与自检
 
 - `tests/test_wake.py` 3 处断言对齐新文案（改为验证「被消息吵醒」注入、睡觉时段行被覆盖、「顺势即可」不再出现）；`tests/test_trend.py` 原有 5 个用例不动全过。
-- 全量 **1000 项测试通过，0 failed**（Anaconda Python 实测退出码 0）；`CONFIG_VERSION` 基线断言同步为 `"1.4.0"`。
-- **拟稿时尚未部署发版**：改动只在工作区源码（未提交、未推送），未同步到本机运行中的 MaiBot 目录；真机效果需部署后夜里实际观察。
+- 全量 **1002 项测试通过，0 failed**（Anaconda Python 实测退出码 0，含本版新增 2 项）；`CONFIG_VERSION` 基线断言同步为 `"1.4.0"`。
+
+### 外食推荐答复收不进来：钩子文本提取与宿主载荷不匹配
+
+- **问题（12-26 晚服务器实测实锤）**：私聊问她晚饭吃什么，你回「叉烧饭」，答复
+  从未被记录——state 里晚餐行 `decision: null`、`outcome: waited_five_minutes_self_choice`，
+  18:12 问、18:14 你答、18:17:44 五分钟超时后引擎自选了另一套菜；催问又发一次，
+  身体侧也吃不到你点的菜。全量日志（11-13 起）检索「外食推荐已收到」为 **0 次**，
+  即此钩子六周零成功，不是偶发。
+- **根因**：宿主 `chat.receive.after_process` 的载荷里 `raw_message` 是**段列表**
+  （`[{"type": "text", "data": "叉烧饭"}]`，见宿主 `plugin_runtime/host/message_utils.py`），
+  纯文本另放在 `processed_plain_text`；而 `sim/meal_dialogue.message_text()` 只认
+  字符串形态的 `raw_message`/`text`/`content` 和顶层 `segments` 键，四个全对不上，
+  永远返回空串，钩子在 `if not text: return` 静默退出。既有测试全用字符串形态构造
+  消息，所以 1000 项测试没拦住。
+- **改法（只动 `sim/meal_dialogue.py` 的 `message_text()`）**：优先认
+  `processed_plain_text`；`raw_message` 为段列表时只收 `{"type": "text"}` 段的
+  字符串 `data`（图片/表情等二进制段不混入）；字符串 `raw_message`、顶层
+  `text`/`content`/`segments` 旧形态继续兼容。解析、落账、结算、补偿窗口全链路不动。
+- **测试**：`tests/test_meal_dialogue.py` 新增 2 个用例——宿主真实载荷形态走完整
+  钩子链路后 `decision == "叉烧饭"` 且 `outcome == user_recommendation`；
+  `message_text` 对宿主段列表 / `processed_plain_text` / 旧字符串形态 / 嵌套
+  `data.text` / 空输入的口径逐项锁定。原 13 个用例不动全过。
+
+### 联动称呼对齐
+
+- 身体侧 config 里对联动对象的称呼已改为「麦麦生活-可能是学生」；本插件同步清理
+  旧 ID 残留：`interfaces/body_bridge.py` 的 `SOURCE` 与 `report_environment`
+  默认值、`sim/physiology.py` 上报的 `source`、`interfaces/life_api.py` 文档注释
+  里的旧 ID `maibot-student-life` 统一改为 `maibot-mai-student`。`source` 在身体侧
+  只是审计记录字段（去重走 `request_id`），不影响任何链路。
 
 ## v1.3.0（2026-12-26）
 

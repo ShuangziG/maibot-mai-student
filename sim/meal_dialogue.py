@@ -180,19 +180,38 @@ def parse_recommendation(text: Any) -> Optional[tuple]:
 
 
 def message_text(msg: Any) -> str:
+    """从宿主 hook 载荷里提取纯文本。
+
+    宿主 `chat.receive.after_process` 的真实载荷（serialize_session_message）：
+      - `processed_plain_text`：宿主处理完的纯文本，最可靠，优先认；
+      - `raw_message`：**段列表** `[{"type": "text", "data": "叉烧饭"}, ...]`，
+        其中 text 段的 `data` 是字符串本身；
+      - 旧测试/适配器传的是字符串 `raw_message` 或顶层 `text`/`content`/`segments`，
+        继续兼容，不回退。
+    """
     if not isinstance(msg, dict):
         return ""
-    for key in ("raw_message", "text", "content"):
+    for key in ("processed_plain_text", "raw_message", "text", "content"):
         value = msg.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip()
+    segments = msg.get("segments")
+    if segments is None and isinstance(msg.get("raw_message"), (list, tuple)):
+        segments = msg["raw_message"]
     parts = []
-    for seg in msg.get("segments") or []:
+    for seg in segments or []:
         if isinstance(seg, str):
             parts.append(seg)
         elif isinstance(seg, dict):
-            data = seg.get("data") if isinstance(seg.get("data"), dict) else seg
-            value = data.get("text") or data.get("content")
+            seg_type = str(seg.get("type") or "")
+            data = seg.get("data")
+            if isinstance(data, str) and data.strip() and (not seg_type or seg_type == "text"):
+                # 宿主 text 段：{"type": "text", "data": "叉烧饭"}
+                # 带类型标记的段只认 text，图片/表情等二进制段不混进文本
+                parts.append(data)
+                continue
+            info = data if isinstance(data, dict) else seg
+            value = info.get("text") or info.get("content")
             if isinstance(value, str):
                 parts.append(value)
     return " ".join(parts).strip()

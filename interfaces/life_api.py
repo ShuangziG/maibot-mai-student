@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """对外公开 API：让「麦麦身体」把我们当成第三个日程来源。
 
-身体每 5 分钟调一次 maibot-student-life.get_life_state，拿到的形状与它给麦生活
+身体每 5 分钟调一次 maibot-mai-student.get_life_state，拿到的形状与它给麦生活
 的 get_life_state 同名字段，省一层翻译。三条底线（照便签）：
 1. sleep_phase 给不出就留空，**绝不写 awake**——那等于替身体宣布「她醒着」。
 2. ready / enabled 任一为 false，身体当作没有信息，保持上次的值。

@@ -849,7 +849,7 @@ def plan_writeback(state: WorldState, events: Optional[List[LifeEvent]]) -> List
                 "kind": "exercise",
                 "exercise": exercise[0],
                 "minutes": int(exercise[1]),
-                "source": "maibot-student-life",
+                "source": "maibot-mai-student",
                 "request_id": rid + ":exercise",
             })
 

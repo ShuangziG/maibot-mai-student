@@ -172,6 +172,43 @@ def test_actual_private_reply_becomes_next_meal_not_just_chat(monkeypatch):
     assert plugin._pending_trend is None
 
 
+def test_host_payload_reaches_recommendation(monkeypatch):
+    """宿主 chat.receive.after_process 真实载荷形态（12-26 线上故障回归）。
+
+    宿主 serialize_session_message 传的 raw_message 是段列表，文本在
+    processed_plain_text 与 text 段的 data 里；旧版 message_text 四个键全对不上，
+    返回空串，钩子在 `if not text` 静默退出——「叉烧饭」从未进账，五分钟超时
+    引擎自选。这俩用例锁住真实形态。
+    """
+    plugin, box, row = _asked(monkeypatch)
+    msg = {"session_id": "stream-1", "chat_type": "private",
+           "message_info": {"group_info": None, "user_info": {"user_id": "2710555725"}},
+           "processed_plain_text": "叉烧饭",
+           "raw_message": [{"type": "text", "data": "叉烧饭"}]}
+    asyncio.run(plugin.record_meal_recommendation(message=msg))
+    assert row["decision"] == "叉烧饭"
+    assert md.pending(plugin.world.state)["status"] == "asked"
+    box["now"] = ar.EVENING + timedelta(seconds=20)
+    assert asyncio.run(plugin._service_meal_wait(box["now"])) is False
+    st = plugin.world.state
+    assert st.evolution[md.KEY]["last"]["outcome"] == "user_recommendation"
+    assert md.preferred_for(st, NS(id="dinner"), day="2026-12-14") == "叉烧饭"
+
+
+def test_message_text_accepts_host_payload_shapes():
+    assert md.message_text({"raw_message": [{"type": "text", "data": "叉烧饭"}]}) == "叉烧饭"
+    assert md.message_text({"processed_plain_text": "就吃酸菜鱼",
+                            "raw_message": [{"type": "text", "data": "就吃酸菜鱼"}]}) == "就吃酸菜鱼"
+    assert md.message_text({"raw_message": [{"type": "image", "data": "xx"},
+                                            {"type": "text", "data": "叉烧饭"}]}) == "叉烧饭"
+    # 旧形态继续兼容
+    assert md.message_text({"raw_message": "就吃酸菜鱼", "text": "就吃酸菜鱼"}) == "就吃酸菜鱼"
+    assert md.message_text({"segments": ["旧形态"]}) == "旧形态"
+    assert md.message_text({"segments": [{"data": {"text": "嵌套形态"}}]}) == "嵌套形态"
+    assert md.message_text(None) == ""
+    assert md.message_text({}) == ""
+
+
 def test_wrong_chat_or_unsolicited_chatter_cannot_change_meal(monkeypatch):
     plugin, _, row = _asked(monkeypatch)
     valid = {"session_id": "stream-1", "chat_type": "private",
