@@ -181,8 +181,8 @@ def test_target_private_message_wakes_and_planner_replyer_show_awake(monkeypatch
     assert snap["now"]["kind"] == "rest"
     assert "吵醒" in snap["now"]["slot_name"]
     planner_text, replyer_text = trend.trend_texts(snap["now"], snap["needs"], [])
-    assert "刚被私聊消息吵醒" in planner_text and "在睡觉" not in planner_text
-    assert "刚被私聊消息吵醒" in replyer_text and "在睡觉" not in replyer_text
+    assert "被消息吵醒" in planner_text and "时段：在睡觉" not in planner_text and "半醒" in planner_text
+    assert "被消息吵醒" in replyer_text and "顺势即可" not in replyer_text
     assert plugin.bridge.wakes == [10.0]
     assert len(plugin.bridge.writes) == 1
     action = plugin.bridge.writes[0][0]
@@ -194,10 +194,9 @@ def test_target_private_message_wakes_and_planner_replyer_show_awake(monkeypatch
     replyer_result = asyncio.run(plugin.inject_replyer_trend(
         session_id=TARGET_STREAM, extra_prompt="旧的"))
     assert planner_result is not None and replyer_result is not None
-    assert "刚被私聊消息吵醒" in planner_result["modified_kwargs"]["items"][-1]["parts"][-1]["text"]
-    assert "在睡觉" not in planner_result["modified_kwargs"]["items"][-1]["parts"][-1]["text"]
-    assert "刚被私聊消息吵醒" in replyer_result["modified_kwargs"]["extra_prompt"]
-    assert "在睡觉" not in replyer_result["modified_kwargs"]["extra_prompt"]
+    assert "被消息吵醒" in planner_result["modified_kwargs"]["items"][-1]["parts"][-1]["text"]
+    assert "时段：在睡觉" not in planner_result["modified_kwargs"]["items"][-1]["parts"][-1]["text"]
+    assert "被消息吵醒" in replyer_result["modified_kwargs"]["extra_prompt"]
 
 
 def test_light_deep_rem_produce_different_mood_stress_and_emotion(monkeypatch):
@@ -283,7 +282,7 @@ def test_body_unavailable_still_wakes_and_injects_with_unknown_stage(monkeypatch
     assert after["stress"] > before["stress"] and after["mood"] < before["mood"]
     snap = world.snapshot(NIGHT)
     planner_text, _ = trend.trend_texts(snap["now"], snap["needs"], [])
-    assert "刚被私聊消息吵醒" in planner_text and "在睡觉" not in planner_text
+    assert "被消息吵醒" in planner_text and "时段：在睡觉" not in planner_text
 
 
 def test_body_sensation_error_degrades_to_unknown_stage(monkeypatch):

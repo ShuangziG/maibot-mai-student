@@ -185,13 +185,51 @@ def _latest_phrase(events: Any) -> str:
     return text[:40]
 
 
+# 唤醒窗口里的分期口径：浅睡轻（还有点迷糊但能正常回）、深睡沉、REM 懵。
+# 事实部分来自 wake.as_dict 的分期 summary；「按她的脾气」把力度留给人设，插件不写死台词。
+WAKE_REPLYER_NOTES: Dict[str, str] = {
+    "light": "（她刚被消息吵醒，还有点迷糊，缓一下就能正常聊，回答基本正常。）",
+    "deep": (
+        "（她睡着时被消息吵醒了，还没缓过来：刚从深睡被吵醒，整个人发沉，有点不情愿。"
+        "这轮回复带着没睡醒的劲儿，句子短、慢半拍。对方说的是正事就正常接；"
+        "纯废话或没事找事，可以按她的脾气把起床气露出来。别硬转话题。）"
+    ),
+    "rem": (
+        "（她睡着时被消息吵醒了，梦被打断，脑子有点乱：刚被吵醒，说话可能颠三倒四，"
+        "回过神来才正常。对方说的是正事就正常接；纯废话可以有点起床气。别硬转话题。）"
+    ),
+    "unknown": "（她睡着时被消息吵醒了，还有点迷糊。别硬转话题。）",
+}
+
+
 def trend_texts(now_view: Dict[str, Any], needs: Dict[str, Any],
                 today_events: Any) -> Tuple[str, str]:
     """趋势提示。返回 (planner 侧, replyer 侧)。
 
     两侧都是纯事实：她此刻的时段、状态、刚发生的事。没有任何「建议去聊×」
     的句式——趋势归趋势，接不接、怎么接是 planner 的事。
+    唯一例外是唤醒窗口：被消息吵醒时单独出分期口径，replyer 侧带表达层要求
+    （没睡醒的劲儿、看对方说什么决定语气），事实仍只来自 wake.as_dict。
     """
+    # 唤醒窗口激活：不走通用「时段」行，按分期出吵醒文案。
+    wake = now_view.get("wake") if isinstance(now_view, dict) else None
+    if isinstance(wake, dict) and wake.get("active"):
+        stage = _text(wake.get("stage"))
+        summary = _text(wake.get("summary")) or "刚被消息吵醒，还有点迷糊"
+        states = _state_phrases(needs if isinstance(needs, dict) else {})
+        latest = _latest_phrase(today_events)
+        lines: List[str] = [
+            "刚才在睡觉，被消息吵醒了：%s。这几分钟是半醒状态，不是自然醒。" % summary
+        ]
+        if states:
+            lines.append("状态：%s" % "，".join(states))
+        if latest:
+            lines.append("刚才：%s" % latest)
+        planner_text = (
+            "【她此刻】（来自麦麦生活-可能是学生，以下只是她的现状趋势，"
+            "供你判断，不是话题指派，不要硬转到这些内容上）\n" + "\n".join(lines)
+        )
+        return planner_text, WAKE_REPLYER_NOTES.get(stage, WAKE_REPLYER_NOTES["unknown"])
     slot = _slot_phrase(now_view)
     states = _state_phrases(needs if isinstance(needs, dict) else {})
     latest = _latest_phrase(today_events)
