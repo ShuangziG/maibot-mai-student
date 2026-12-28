@@ -200,7 +200,8 @@ def is_duplicate(state: Any, text: str, now_ts: float, msg_id: str = "") -> bool
     return 0 <= (now_ts - ts) <= window
 
 
-def apply_gift(state: Any, amount: float, now: datetime, text: str, msg_id: str = "") -> Dict[str, Any]:
+def apply_gift(state: Any, amount: float, now: datetime, text: str, msg_id: str = "",
+               *, stream_id: str = "") -> Dict[str, Any]:
     """真的把钱加进 needs.money，记去重账本，并写一条不含食物标签的生活事件到 recent。"""
     box = _box(state, create=True)
     assert box is not None
@@ -224,6 +225,7 @@ def apply_gift(state: Any, amount: float, now: datetime, text: str, msg_id: str 
             fps.pop(k, None)
     box["last_receive_ts"] = now.timestamp()
     box["last_amount"] = value
+    _record_gift_notice(box, value, now.timestamp(), stream_id)
 
     ev = LifeEvent(
         at=now.isoformat(timespec="seconds"),
@@ -239,6 +241,77 @@ def apply_gift(state: Any, amount: float, now: datetime, text: str, msg_id: str 
     row["meta"] = dict(ev.meta)
     state.push_recent(row)
     return {"amount": value, "money": float(n.money), "row": row}
+
+
+# 收到转账后不再由插件单独调 LLM 直发一句回话（会和宿主正常回复各说各的、显得刻意）。
+# 改为把「已到账 xx 元」写进 replyer 的提示词，让模型自己在当轮回复里自然反应。
+GIFT_NOTICE_WINDOW_SEC = 180.0
+
+
+def _record_gift_notice(box: Dict[str, Any], amount: float, ts: float, stream_id: str) -> None:
+    rows = box.get("gift_notices")
+    if not isinstance(rows, list):
+        rows = []
+    rows.append({"amount": float(amount), "ts": float(ts),
+                 "stream": str(stream_id or ""), "used": False})
+    kept = []
+    for r in rows:
+        try:
+            if ts - float(r.get("ts") or 0.0) <= 3600.0:
+                kept.append(r)
+        except (TypeError, ValueError):
+            continue
+    box["gift_notices"] = kept[-20:]
+
+
+def _pending_gift_notices(state: Any, now_ts: float, stream_id: str) -> list:
+    box = _box(state, create=False)
+    if not box:
+        return []
+    rows = box.get("gift_notices")
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for r in rows:
+        if not isinstance(r, dict) or r.get("used"):
+            continue
+        try:
+            age = now_ts - float(r.get("ts") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if not (0.0 <= age <= GIFT_NOTICE_WINDOW_SEC):
+            continue
+        rs = str(r.get("stream") or "")
+        if rs and stream_id and rs != stream_id:
+            continue
+        out.append(r)
+    return out
+
+
+def gift_notice_text(state: Any, now_ts: float, stream_id: str = "") -> str:
+    """给 replyer 的「已到账」事实括号注；没有刚收到且未告知的转账时返回空串。"""
+    rows = _pending_gift_notices(state, now_ts, stream_id)
+    if not rows:
+        return ""
+    money_now = float(getattr(getattr(state, "needs", None), "money", 0.0) or 0.0)
+    if len(rows) == 1:
+        return "（已到账：支付宝收款 %g 元，现有余额为 %g 元）" % (float(rows[0]["amount"]), money_now)
+    total = round(sum(float(r["amount"]) for r in rows), 2)
+    return "（已到账：支付宝收款共 %g 元（%d 笔），现有余额为 %g 元）" % (total, len(rows), money_now)
+
+
+def mark_gift_notices_used(state: Any, now_ts: float, stream_id: str = "") -> bool:
+    """已成功拼进 replyer 提示词后销账，避免后面几句闲聊反复提这笔到账。"""
+    box = _box(state, create=False)
+    if not box:
+        return False
+    matched = {id(r) for r in _pending_gift_notices(state, now_ts, stream_id)}
+    changed = False
+    for r in box.get("gift_notices") or []:
+        if isinstance(r, dict) and id(r) in matched and not r.get("used"):
+            r["used"] = True
+            changed = True
+    return changed
 
 
 def ask_fact_and_why(state: Any) -> tuple:

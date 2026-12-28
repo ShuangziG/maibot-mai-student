@@ -15,7 +15,7 @@ from pydantic import field_validator
 
 from maibot_sdk import Field, PluginConfigBase
 
-CONFIG_VERSION = "1.4.0"
+CONFIG_VERSION = "1.5.0"
 
 
 def setting(label: str, **kwargs):
@@ -392,6 +392,20 @@ class VoiceSection(PluginConfigBase):
         default=True,
         description="关掉后只有你找她时才回应。",
     )
+    greeting_enabled: bool = setting(
+        "主动道早安和晚安",
+        default=True,
+        description="早上刚起床后的窗口里、晚上入睡前的一段时间里，主动向你道早安或晚安。"
+                    "说什么由规划器或模型现场组织，不是固定话术。仍受主动说话总开关、"
+                    "每日主动次数、最短间隔、上课免打扰约束（不受开始/结束钟点硬卡），每个窗口每天最多一次。",
+    )
+    greeting_window_minutes: int = setting(
+        "早晚安窗口时长（分钟）",
+        default=45,
+        ge=15,
+        le=120,
+        description="早安窗口：从她当天真实起床时刻起算的分钟数；晚安窗口：从预计入睡时刻前这么久到前 5 分钟。",
+    )
     meal_ask_enabled: bool = setting(
         "外出换口味时问问想吃啥",
         default=True,
@@ -585,6 +599,50 @@ class PhotoSection(PluginConfigBase):
     )
 
 
+class StuffSection(PluginConfigBase):
+    """书桌小角落与零食抽屉：大学/住校生放宿舍上床下桌，走读生放家里；优先花零花钱。"""
+
+    __ui_label__ = "桌面小物与零食"
+
+    enabled: bool = setting(
+        "书桌小角落和零食抽屉",
+        default=True,
+        description="开启后，大学生（全日制四人间上床下桌）和中学住宿生会把小摆件和零食放在宿舍书桌和桌下抽屉里，"
+                    "只有回到宿舍空闲时才摆、吃、拆你送的包裹；中学走读生放在家里书桌，回家时才动。"
+                    "在教室、食堂、图书馆、路上或睡觉时都不会出现，大学生放假在家也不会隔空翻宿舍抽屉。"
+                    "买什么、买不买由钱包和机会决定，说话文案交给规划器或模型现场组织。",
+    )
+    pocket_ratio: float = setting(
+        "零花钱占生活费的比例",
+        default=0.25,
+        ge=0.0,
+        le=0.5,
+        description="默认 0.25：初始 800 元拆成 600 元吃饭生活费（原 needs.money）加 200 元自由零花钱；"
+                    "之后每 30 天发生活费时也按这个比例把一部分划进零花钱，两笔钱总额不凭空增加。",
+    )
+    pocket_cap: float = setting(
+        "零花钱最多攒多少（元）",
+        default=400.0,
+        ge=50.0,
+        le=1000.0,
+        description="零花钱攒到这个上限后，周期划拨不再继续往里加，避免越攒越多乱花。",
+    )
+    daily_snack_limit: int = setting(
+        "一天最多拆几次抽屉零食",
+        default=2,
+        ge=0,
+        le=6,
+        description="只算从她自己的零食抽屉/柜子拆的零食饮料次数（不含正常三餐），人在宿舍（或走读在家）的书桌旁闲下来时才吃，两次至少隔两小时。",
+    )
+    gift_bind_enabled: bool = setting(
+        "把你答应给她买的记成礼物",
+        default=True,
+        description="开启后，你在私聊里明确说「给你买XX」「送你XX」时，会记成她想要的东西由你买的；"
+                    "过几个小时且她回到书桌所在的地方（宿舍或家里）醒着时才拆开摆上桌子或放进零食柜，来源标为你送的，不花她的钱。"
+                    "「不给你买」「再说吧」「凭什么给你买」这类话不会误绑。",
+    )
+
+
 class MaiStudentConfig(PluginConfigBase):
     plugin: PluginSection = Field(default_factory=PluginSection)
     world: WorldSection = Field(default_factory=WorldSection)
@@ -596,3 +654,4 @@ class MaiStudentConfig(PluginConfigBase):
     voice: VoiceSection = Field(default_factory=VoiceSection)
     wake: WakeSection = Field(default_factory=WakeSection)
     photo: PhotoSection = Field(default_factory=PhotoSection)
+    stuff: StuffSection = Field(default_factory=StuffSection)

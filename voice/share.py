@@ -51,7 +51,7 @@ _PROMPT_BAN = ("抱歉", "对不起", "无法", "作为AI", "作为一个", "语
 class Impulse:
     """一股想说话的冲动。fact 是事实，模型只能在这个事实里换说法。"""
 
-    kind: str            # event / thread / wish / state / photo
+    kind: str            # event / thread / wish / state / photo / greeting / stuff
     why: str             # 为什么要说（WebUI 那张便签底下那行小字）
     fact: str            # 事实原文
     weight: float = 0.6
@@ -139,6 +139,15 @@ def candidates(state: Any, events: Sequence[Any], *, threshold: float = 0.55,
     elif n["mood"] >= 0.7 and n["stress"] <= 0.4:
         out.append(Impulse("state", "心情不错，想说一声", "今天心情还挺好的", 0.52, 0.3))
 
+    try:
+        from ..sim import stuff as stuff_mod
+    except ImportError:  # pragma: no cover - 单测以插件目录为根
+        from sim import stuff as stuff_mod
+    when = now if now is not None else datetime.now()
+    for talk_id, why, fact, weight in stuff_mod.pending_talks(state, when):
+        if weight >= float(threshold):
+            out.append(Impulse("stuff", why, fact, weight, 0.15, ref_id=talk_id))
+
     out.sort(key=lambda item: -float(item.weight))
     return out
 
@@ -146,19 +155,24 @@ def candidates(state: Any, events: Sequence[Any], *, threshold: float = 0.55,
 # ---------------------------------------------------------------- 该不该说
 
 def gate(state: Any, cfg: Any, now: datetime, *, slot_kind: str = "",
-         quiet_in_class: bool = True) -> Optional[str]:
-    """返回拦住她的理由；None 表示可以开口。顺序就是优先级。"""
+         quiet_in_class: bool = True, ignore_hours: bool = False) -> Optional[str]:
+    """返回拦住她的理由；None 表示可以开口。顺序就是优先级。
+
+    ignore_hours=True 只跳过 start_hour/end_hour（早晚安按她真实起床/入睡锚点走），
+    睡着、上课免打扰、每日上限、最短间隔仍然照常生效。
+    """
     if not bool(getattr(cfg, "proactive_enabled", True)):
         return "主动说话被关掉了"
-    start_hour = int(getattr(cfg, "start_hour", 7) or 0)
-    end_hour = int(getattr(cfg, "end_hour", 22) or 22)
-    if now.hour < start_hour:
-        return "还没到说话的点"
-    if now.hour >= end_hour:
-        # 到点以后不是一律闭嘴：她还醒着、又在自由时间里（熬夜/周末）就还能说
-        awake = slot_kind in ("free", "break", "meal", "rest")
-        if not (awake and now.hour <= 23):
-            return "已经到睡觉的点了"
+    if not ignore_hours:
+        start_hour = int(getattr(cfg, "start_hour", 7) or 0)
+        end_hour = int(getattr(cfg, "end_hour", 22) or 22)
+        if now.hour < start_hour:
+            return "还没到说话的点"
+        if now.hour >= end_hour:
+            # 到点以后不是一律闭嘴：她还醒着、又在自由时间里（熬夜/周末）就还能说
+            awake = slot_kind in ("free", "break", "meal", "rest")
+            if not (awake and now.hour <= 23):
+                return "已经到睡觉的点了"
     if quiet_in_class and slot_kind in ("class", "study", "exam"):
         return "在上课，不打扰"
     if slot_kind == "sleep":
@@ -196,6 +210,12 @@ def fallback(impulse: Impulse) -> str:
     if impulse.kind == "photo":
         # 拍照冲动只走 planner（由 planner 决定是否调绘图工具），绝不拿裸文字谎称拍了照
         return ""
+    if impulse.kind == "greeting":
+        # 只在模型和 planner 都不接时才用的极短兜底，不是常规台词
+        return "晚安" if str(impulse.ref_id or "") == "night" else "早安"
+    if impulse.kind == "stuff":
+        # 事实本身已是短句（在宿舍/家里吃了什么或买了什么，或「只是想要根本没买」），照实转述不编
+        return fact[:60]
     return fact
 
 
@@ -216,6 +236,30 @@ def build_prompt(impulse: Impulse, state: Any) -> str:
     else:
         who = "%s，%s，读%s" % (name, stages_mod.stage_label(stage), grade)
         mood_note = "课余有自己的爱好，也有不想做题的时候，别三句不离分数。"
+    if impulse.kind == "greeting":
+        judge = [
+            "# 判断",
+            "她想主动道一句早晚安，照常发一句即可（只有情绪特别差到不想说话时 send = false）：",
+            "- 发的话写 2 到 40 个字，可以就是「早」「晚安」，也可以顺手带一句此刻的真实小事；",
+        ]
+        style_extra = "- 这是随口问候，越短越自然，别写成小作文或打卡汇报；"
+    elif impulse.kind == "stuff":
+        judge = [
+            "# 判断",
+            "她想随口跟你念叨一句书桌角的小摆件、刚拆的零食（在宿舍或家里），或者有点想买的东西：",
+            "- 值得发：send = true，写一条 8 到 40 个字的消息；",
+            "- 太琐碎、或者这会儿不想说：send = false，text 留空。",
+        ]
+        style_extra = ("- 严格分清「已经买了/吃了」和「只是想买还没下单」：事实里说了没下单、太冒险，"
+                       "就绝不能写成已经买了、下单了或收到了；")
+    else:
+        judge = [
+            "# 判断",
+            "先判断这件事值不值得专门发一条消息：",
+            "- 值得：send = true，并写一条 8 到 40 个字的消息；",
+            "- 不值得（太琐碎、说了没意思、只是自己发呆）：send = false，text 留空。",
+        ]
+        style_extra = "- 可以带一点情绪，但不要煽情。"
     return "\n".join([
         "# 你是谁",
         "你是%s。你正在用手机给一个你在乎的人发消息。" % who,
@@ -230,15 +274,12 @@ def build_prompt(impulse: Impulse, state: Any) -> str:
         "# 她此刻的状态",
         "- 疲劳 %.2f，心情 %.2f，压力 %.2f" % (n["fatigue"], n["mood"], n["stress"]),
         "",
-        "# 判断",
-        "先判断这件事值不值得专门发一条消息：",
-        "- 值得：send = true，并写一条 8 到 40 个字的消息；",
-        "- 不值得（太琐碎、说了没意思、只是自己发呆）：send = false，text 留空。",
+        *judge,
         "",
         "# 风格",
         "- 第一人称，口语，像微信聊天，不要像作文；",
         "- 不用 emoji，不用网络烂梗，不要感叹号连发；",
-        "- 可以带一点情绪，但不要煽情。",
+        style_extra,
         "",
         "# 禁止",
         "- 不许出现事实里没有的人名、地名、数字、时间点；",
@@ -285,7 +326,11 @@ def accept(text: str, impulse: Impulse) -> bool:
         return False
     if "\n" in body or "{" in body or "}" in body:
         return False
-    if not (6 <= len(body) <= 60):
+    if impulse.kind == "greeting":
+        min_len, max_len = 2, 45
+    else:
+        min_len, max_len = 6, 60
+    if not (min_len <= len(body) <= max_len):
         return False
     if any(word in body for word in SCHOOL_WORDS) and not any(
             word in impulse.fact for word in SCHOOL_WORDS):

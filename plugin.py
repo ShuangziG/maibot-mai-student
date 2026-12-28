@@ -45,8 +45,10 @@ from .interfaces.life_api import LifeAPI
 from .interfaces.webui import WebUI
 from .voice import activity as voice_activity
 from .voice import targets as voice_targets
+from .voice import greeting as greeting_mod
 from .sim import meal_dialogue as meal_dialogue_mod
 from .sim import money_flow as money_flow_mod
+from .sim import stuff as stuff_mod
 
 log = logging.getLogger(__name__)
 
@@ -459,6 +461,10 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             if await self._service_meal_wait(now):
                 return
         result = self.world.tick(now, origin="tick", hold=self._hold_for_meal)
+        # 引擎日结在本轮内发了几次 +1800 生活费（notes 记「生活费到账 xx 元」）；
+        # 注意 day_no 在同一轮末尾已 advance_day +1，所以不能靠瞬时 day_no%30 判发钱日。
+        allowance_grants = sum(1 for note in (getattr(result, "notes", None) or [])
+                               if "生活费到账" in str(note))
         events = list(getattr(result, "events", []) or [])
         if events:
             try:
@@ -496,6 +502,8 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                 return
             # 这次没开口（意愿/门槛/没找到人）：同一时刻放行，照常自己决定这顿吃什么。
             result = self.world.tick(now, origin="tick", hold=None)
+            allowance_grants += sum(1 for note in (getattr(result, "notes", None) or [])
+                                    if "生活费到账" in str(note))
             later = list(getattr(result, "events", []) or [])
             events.extend(later)
             if later:
@@ -505,6 +513,12 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                     log.debug("事件日志写入失败", exc_info=True)
             self._last_saved_slots += int(getattr(result, "slots_done", 0) or 0)
 
+        if await self._maybe_greet(now):
+            return
+        try:
+            await self._maybe_stuff(now, allowance_grants=allowance_grants)
+        except Exception:  # noqa: BLE001 - 桌面小物/零食异常不影响说话与主推进
+            log.debug("桌面小物与零食本拍处理失败，已跳过", exc_info=True)
         await self._maybe_speak(now, events)
         await self._maybe_ask_money(now)
 
@@ -786,6 +800,271 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
 
     # ------------------------------------------------------------ 说话
 
+    async def _maybe_greet(self, now: datetime) -> bool:
+        """早晚安问候：在真实起床/入睡窗口里主动道早安或晚安。
+
+        - 文案不写死：首选递给 planner（走与分享一致的 proactive.trigger），
+          宿主通道不在时才退回插件 LLM 现场写一句，模型也不接才用极短兜底词；
+        - 早晚安按她真实作息锚点走，不受 start_hour/end_hour 硬卡（比如 06:50
+          刚起床不用憋到 7 点），也不走 adaptive_rhythm 抽样（大清早用户没活跃
+          不该把她想说早安的概率抽没）；
+        - 睡着、上课免打扰、每日主动上限、最短间隔、总开关与 _attempt_ready 全部
+          照常守；每个窗口每天最多一次，账本落盘在 state.evolution 里防重启重发。
+        返回 True 表示这一轮已处理问候（已递 planner 或已走完直发尝试），调用方
+        本轮不再跑普通主动说话，避免同一拍发两条。
+        """
+        if self.world is None or not getattr(getattr(self.config, "world", None), "enabled", True):
+            return False
+        cfg = self.config.voice
+        if not bool(getattr(cfg, "proactive_enabled", True)) or not bool(getattr(cfg, "greeting_enabled", True)):
+            return False
+        state = self.world.state
+        if meal_dialogue_mod.pending(state) is not None:
+            return False
+
+        now_view: Dict[str, Any] = {}
+        try:
+            snap = self.world.engine.snapshot(now) or {}
+            now_view = dict(snap.get("now") or {})
+            now_view["timeline"] = (snap.get("today") or {}).get("timeline")
+        except Exception:  # noqa: BLE001
+            now_view = {}
+        slot_kind = str(now_view.get("kind") or "")
+
+        bounds: Dict[str, Any] = {}
+        try:
+            today_bounds = self.world.engine._bounds(now.date()) or {}
+            prev_bounds = {}
+            if now.hour < 3:
+                prev_bounds = self.world.engine._bounds(
+                    now.date() - timedelta(days=1)) or {}
+            bounds = greeting_mod.night_bounds(today_bounds, prev_bounds, now)
+        except Exception:  # noqa: BLE001
+            bounds = {}
+
+        try:
+            window = int(getattr(cfg, "greeting_window_minutes", 45) or 45)
+            kind = greeting_mod.pick_kind(state, now, now_view, bounds, window)
+        except Exception:  # noqa: BLE001
+            return False
+        if not kind:
+            return False
+
+        try:
+            from .voice import share as share_mod
+        except ImportError:  # pragma: no cover - 单测以插件目录为根
+            from voice import share as share_mod
+        try:
+            blocked = share_mod.gate(
+                state, cfg, now, slot_kind=slot_kind,
+                quiet_in_class=bool(getattr(cfg, "quiet_in_class", True)),
+                ignore_hours=True,
+            )
+        except Exception:  # noqa: BLE001
+            return False
+        if blocked or not self._attempt_ready(now, cfg):
+            return False
+
+        targets = await self._speech_targets()
+        if not targets:
+            return False
+
+        impulse = greeting_mod.build_impulse(kind, now_view)
+        lkey = greeting_mod.ledger_key(kind, now)
+        self._last_attempt_at = now.timestamp()
+
+        if bool(getattr(cfg, "planner_trigger", True)):
+            try:
+                if await self._trigger_planner_speech(targets, impulse, now):
+                    greeting_mod.mark_done(state, kind, lkey)
+                    self._save()
+                    return True
+            except Exception:  # noqa: BLE001
+                log.debug("早晚安趋势递给 planner 失败，退回模型润色直发", exc_info=True)
+
+        decided = True
+        try:
+            text = await share_mod.decide(
+                impulse, state, self._llm_generate,
+                enabled=bool(getattr(getattr(self.config, "llm", None), "enabled", True)),
+                task_name=str(self.config.llm.task_for("polish")),
+            )
+        except Exception:  # noqa: BLE001
+            text = ""
+            decided = False
+        if text:
+            sent = 0
+            for stream_id in targets:
+                try:
+                    await self.ctx.send.text(text, stream_id)
+                    sent += 1
+                except Exception:  # noqa: BLE001
+                    log.warning("早晚安发送失败（%s）", stream_id, exc_info=True)
+            if sent:
+                self._note_said(text, impulse, now)
+            else:
+                decided = False
+        # 发出去或模型明确判断不发才记账本；纯发送/调用异常不记账，靠 _last_attempt_at 冷却后再试
+        if decided:
+            greeting_mod.mark_done(state, kind, lkey)
+            self._save()
+        return True
+
+    def _home_status(self, now: datetime) -> tuple:
+        """(是否在她的收纳地且醒着, 位置, 生活状态 kind)。
+
+        大学/中学住宿生的小物放在宿舍上床下桌（收纳地='宿舍'）；中学走读生放在家里（收纳地='家'）。
+        人不在收纳地（如在教室、食堂、路上，或大学生放假回家但摆件零食留在宿舍）一律返回 False。
+        方法名保留 _home_status 以兼容既有测试桩。
+        """
+        if self.world is None:
+            return False, "", ""
+        minute_key = int(now.timestamp() // 60)
+        cached = getattr(self, "_stuff_home_cache", None)
+        if isinstance(cached, tuple) and len(cached) == 2 and cached[0] == minute_key:
+            return cached[1]
+        result = (False, "", "")
+        try:
+            from .interfaces.life_state import build_life_state
+            data = build_life_state(self.world.state, now, self.config)
+            cur = data.get("current") if isinstance(data, dict) else {}
+            if isinstance(cur, dict):
+                loc = str(cur.get("location") or "")
+                life_kind = str(cur.get("kind") or "")
+                place_kind = stuff_mod.desk_place_kind(self.world.state, self.config)
+                target_loc = "宿舍" if place_kind == "dorm" else "家"
+                result = (loc == target_loc and life_kind != "sleep", loc, life_kind)
+        except Exception:  # noqa: BLE001 - 判不出位置就保守按不在收纳地处理，绝不把宿舍小物带去教室
+            result = (False, "", "")
+        self._stuff_home_cache = (minute_key, result)
+        return result
+
+    async def _stuff_eat(self, plan: Dict[str, Any], now: datetime, place_label: str = "家") -> bool:
+        """吃零食先递给身体（精确英文 key）；身体确认收下了才扣库存，身体不在线才走本地降级。"""
+        if self.world is None:
+            return False
+        state = self.world.state
+        bridge = getattr(self, "bridge", None)
+        online = False
+        if bridge is not None and callable(getattr(bridge, "write", None)):
+            avail = getattr(bridge, "available", None)
+            online = bool(avail()) if callable(avail) else True
+        if online:
+            receipts = []
+            try:
+                receipts = await bridge.write([stuff_mod.bridge_action(plan, now)])
+            except Exception:  # noqa: BLE001
+                receipts = []
+            r0 = receipts[0] if receipts and isinstance(receipts[0], dict) else {}
+            ok = bool(r0.get("ok")) and r0.get("accepted") is not False
+            if not ok:
+                box = stuff_mod.ledger(state, create=False)
+                if box is not None:
+                    box["stats"]["last_eat_fail_at"] = now.replace(microsecond=0).isoformat()
+                    self._save()
+                log.debug("家里零食投喂身体未受理，本次不扣库存：%s", r0.get("error") or r0)
+                return False
+        # 身体收下了（或身体不在线的本地生活降级）才入账
+        stuff_mod.commit_eat(state, plan, now, place_label=place_label)
+        self._save()
+        return True
+
+    async def _maybe_stuff(self, now: datetime, allowance_grants: int = 0) -> None:
+        """宿舍床位书桌/零食抽屉（或走读生家里书桌）的推进：零花钱划拨、过期清理、礼物到货、闲时买/吃。
+
+        大学生/中学住宿生放在宿舍上床下桌，只有人真在宿舍且醒着才摆/吃/拆；
+        中学走读生放在家里，只有人在家才动。人在教室/食堂/路上或大学生放假在家（东西留在宿舍）均不动。
+        allowance_grants 是本轮引擎实际发放 1800 元生活费的次数（由 _tick_once 从 result.notes 统计）。
+        """
+        if self.world is None or not getattr(self.config.world, "enabled", True):
+            return
+        cfg_s = getattr(self.config, "stuff", None)
+        if cfg_s is None or not getattr(cfg_s, "enabled", True):
+            return
+        state = self.world.state
+
+        r_raw = getattr(cfg_s, "pocket_ratio", 0.25)
+        ratio = float(0.25 if r_raw is None else r_raw)
+        cap_raw = getattr(cfg_s, "pocket_cap", 400.0)
+        cap = float(400.0 if cap_raw is None else cap_raw)
+        lim_raw = getattr(cfg_s, "daily_snack_limit", 2)
+        daily_limit = int(2 if lim_raw is None else lim_raw)
+
+        changed = stuff_mod.maintenance(state, now, ratio, cap, allowance_grants=allowance_grants)
+        if stuff_mod.drop_expired(state, now):
+            changed = True
+        if changed:
+            self._save()
+
+        at_spot, loc_now, life_kind = self._home_status(now)
+        if not at_spot:
+            return
+        place_label = "宿舍" if loc_now == "宿舍" else "家"
+        view = {}
+        try:
+            snap = self.world.engine.snapshot(now)
+            view = snap.get("now", {}) if isinstance(snap, dict) else {}
+        except Exception:  # noqa: BLE001
+            view = {}
+        slot_kind = str(view.get("kind") or life_kind or "free")
+        if slot_kind in ("sleep", "class", "study", "exam"):
+            return
+
+        dirty = False
+        if stuff_mod.expired_pending(state):
+            dirty = stuff_mod.flush_expired_pending(state, now, place_label=place_label) or dirty
+
+        # 你答应给她买的到了：回到宿舍/家里拆包摆上书桌或放进零食柜，标来源为你送的，不扣她的钱
+        for pr in stuff_mod.due_promises(state, now):
+            rng_g = random.Random(int(now.timestamp()) ^ len(pr.get("id") or ""))
+            dirty = stuff_mod.commit_promise(state, pr, now, rng_g, place_label=place_label) or dirty
+        if dirty:
+            self._save()
+
+        # 只在真闲下来（free/rest）时自己买、自己拆零食
+        if slot_kind not in ("free", "rest"):
+            return
+
+        seed_val = int(getattr(getattr(state, "meta", None), "seed", 0) or 0)
+        rng = random.Random((seed_val * 1000003) ^ int(now.timestamp() // 60))
+        tick_s = getattr(getattr(self.config, "engine", None), "tick_seconds", 60)
+        dt_min = max(1.0, float(tick_s or 60) / 60.0)
+
+        # 1) 先考虑拆抽屉/柜子里的零食（库存有限、每天有限额，概率自然不高）
+        if daily_limit > 0 and stuff_mod.pantry_total(state) > 0:
+            hunger = float(getattr(state.needs, "hunger", 0.5) or 0.5)
+            p_hour = 0.55 if hunger >= 0.55 else 0.22
+            if rng.random() < min(1.0, p_hour * dt_min / 60.0):
+                plan_e = stuff_mod.plan_eat(state, now, rng, daily_limit=daily_limit)
+                if plan_e is not None:
+                    await self._stuff_eat(plan_e, now, place_label=place_label)
+                    return
+
+        # 2) 零食柜快空了的补货（不是天天买，隔 3 天且库存少于 5 包才动念）
+        plan_r = stuff_mod.plan_restock(state, now, rng)
+        if plan_r is not None and rng.random() < min(1.0, 0.9 * dt_min / 60.0):
+            quote = stuff_mod.quote_purchase(state, float(plan_r.get("price") or 0.0))
+            if quote["level"] in ("safe", "tight"):
+                stuff_mod.pay_for(state, quote)
+                stuff_mod.commit_restock(state, plan_r, now, quote, place_label=place_label)
+            else:
+                s0 = plan_r["items"][0][0]
+                stuff_mod.commit_caution(state, s0.name, s0.key, "snack", s0.price, quote, now)
+            self._save()
+            return
+
+        # 3) 小摆件/小垃圾（3 天冷却、每周最多 2 次、满 5 件换旧收抽屉）
+        tr = stuff_mod.plan_trinket(state, now, rng)
+        if tr is not None and rng.random() < min(1.0, 0.7 * dt_min / 60.0):
+            quote = stuff_mod.quote_purchase(state, tr.price)
+            if quote["level"] in ("safe", "tight"):
+                stuff_mod.pay_for(state, quote)
+                stuff_mod.commit_trinket(state, tr, now, rng, quote=quote,
+                                        used_meal_note=quote["use_meal"] > 0, place_label=place_label)
+            else:
+                stuff_mod.commit_caution(state, tr.name, tr.key, "trinket", tr.price, quote, now)
+            self._save()
+
     async def _maybe_speak(self, now: datetime, events: List[LifeEvent]) -> None:
         """她想说话的时候就说话。所有门槛都不过就沉默——沉默是正常的。
 
@@ -832,6 +1111,13 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         except Exception:  # noqa: BLE001
             log.debug("想说的话没算出来，本轮不说", exc_info=True)
             return
+        # 桌面小物/抽屉零食只在她人在收纳地（宿舍/家里）时聊：不在场直接滤掉这类冲动
+        try:
+            at_home_now = self._home_status(now)[0]
+        except Exception:  # noqa: BLE001
+            at_home_now = False
+        if not at_home_now and impulses:
+            impulses = [i for i in impulses if getattr(i, "kind", "") != "stuff"]
         # 生活随拍（方案 B）：不自己发裸图，把「想拍张照给 TA 看」并进 planner 趋势候选。
         # 已走过上面 share_mod.gate（proactive_enabled / 作息 / 课堂免打扰 / 每日发言额度）。
         try:
@@ -902,6 +1188,11 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             log.debug("想说但没说出来", exc_info=True)
             return
         if not text:
+            # share.decide 不抛异常：返回空串即模型明确判 send=false。小物/零食是「刚发生」的
+            # 即时事实，模型不想说就翻篇标掉，别冷却 45 分钟后又拿出来磨一遍。
+            if str(getattr(impulse, "kind", "") or "") == "stuff" and self.world is not None:
+                stuff_mod.mark_talked(self.world.state, str(getattr(impulse, "ref_id", "") or ""))
+                self._save()
             return
 
         sent = 0
@@ -951,12 +1242,17 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             intent_mod.mark_thread_shared(
                 self.world.state, str(getattr(impulse, "ref_id", "") or ""),
                 str(getattr(impulse, "bucket", "") or "shared"), now.date())
+        if str(getattr(impulse, "kind", "") or "") == "stuff" and self.world is not None:
+            stuff_mod.mark_talked(self.world.state, str(getattr(impulse, "ref_id", "") or ""))
         self._said_today += 1
         self._save()
 
     def _note_offered_impulse(self, impulse: Any, now: datetime) -> None:
         """趋势已递交给 planner：记线程分享去重 / 随拍当日次数与间隔。"""
         kind = str(getattr(impulse, "kind", "") or "")
+        if kind == "stuff" and self.world is not None:
+            stuff_mod.mark_talked(self.world.state, str(getattr(impulse, "ref_id", "") or ""))
+            self._save()
         if kind == "thread" and self.world is not None:
             try:
                 from .core import intent as intent_mod
@@ -990,9 +1286,10 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         hint = str(getattr(impulse, "hint", "") or "").strip()
         if hint:
             reason = reason.rstrip("。") + "。" + hint
-        if kind == "photo":
-            # 对宿主来说仍是「分享」意图；画图细节放在 reason 趋势里由 planner 自己判断
+        if kind in ("photo", "stuff"):
+            # 对宿主来说仍是「分享」意图；具体买了/吃了/只是想要没买的事实放在 reason 趋势里
             kind = "share"
+        # 早晚安保留 kind="greeting"：宿主只要求 intent 非空，会把首行原样给 planner
         try:
             result = await trigger(
                 stream_id=targets[0],
@@ -1167,14 +1464,24 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         return streams
 
     def _trend_snapshot(self) -> tuple:
-        """注入要用的三样：此刻时段 / needs / 今天最近一条事件。"""
+        """注入要用的四样：此刻时段 / needs / 今天最近一条事件 / 可选的家里手边小物行。"""
         if self.world is None:
             return {}, {}, []
         try:
             data = self.world.snapshot(datetime.now())
-            view = data.get("now", {}) or {}
+            view = dict(data.get("now", {}) or {})
             needs = data.get("needs", {}) or {}
             events = (data.get("today", {}) or {}).get("events") or []
+            cfg_s = getattr(self.config, "stuff", None)
+            if cfg_s is not None and getattr(cfg_s, "enabled", True):
+                now_dt = datetime.now()
+                at_spot, loc_now, _ = self._home_status(now_dt)
+                note = stuff_mod.summary_text(
+                    self.world.state, now_dt, at_home=at_spot,
+                    slot_kind=str(view.get("kind") or ""),
+                    place_label="宿舍" if loc_now == "宿舍" else "家")
+                if note:
+                    view["stuff_note"] = note
             return view, needs, events
         except Exception:  # noqa: BLE001 - 快照拿不到就不注入
             log.debug("现状快照失败，本轮不注入", exc_info=True)
@@ -1267,8 +1574,6 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             # 先挂标记：即使这次不注入现状（开关关闭/被节流/世界未就绪），
             # 回复回调也必须知道它是插件主动任务。
             payload = self._mark_proactive_replyer(kwargs)
-            if not bool(getattr(self.config.voice, "inject_hints", True)):
-                return self._hook_continue(payload)
             if self.world is None:
                 return self._hook_continue(payload)
             stream_id = trend.describe_stream(**kwargs)
@@ -1277,18 +1582,27 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             allowed = await self._hint_streams()
             if allowed and stream_id not in allowed:
                 return self._hook_continue(payload)
-            if self._hint_throttled("replyer:" + stream_id):
+
+            # 刚收到的转账到账事实：不受普通趋势开关/10 分钟节流影响，保证本轮回复能看到「钱真收到了」。
+            now_ts = datetime.now().timestamp()
+            state = getattr(self.world, "state", None)
+            gift_text = money_flow_mod.gift_notice_text(state, now_ts, stream_id=stream_id) if state is not None else ""
+            parts: List[str] = []
+            if bool(getattr(self.config.voice, "inject_hints", True)) and not self._hint_throttled("replyer:" + stream_id):
+                view, needs, events = self._trend_snapshot()
+                _, replyer_text = trend.trend_texts(view, needs, events)
+                if replyer_text:
+                    parts.extend(x for x in (self._student_role_note(), WRITING_GUIDE, replyer_text) if x)
+            if gift_text:
+                parts.append(gift_text)
+            if not parts:
                 return self._hook_continue(payload)
-            view, needs, events = self._trend_snapshot()
-            _, replyer_text = trend.trend_texts(view, needs, events)
-            if not replyer_text:
-                return self._hook_continue(payload)
-            replyer_text = "\n".join(x for x in (self._student_role_note(), WRITING_GUIDE, replyer_text) if x)
             if payload is None:
                 payload = dict(kwargs)  # 整体回传
-            appended = trend.append_extra_prompt(payload, replyer_text)
-            if not appended:
-                return self._hook_continue(payload)
+            appended = trend.append_extra_prompt(payload, "\n".join(parts))
+            if appended and gift_text and state is not None:
+                money_flow_mod.mark_gift_notices_used(state, now_ts, stream_id=stream_id)
+                self._save()
             return self._hook_continue(payload)
         except Exception:  # noqa: BLE001
             log.debug("现状注入 replyer 失败，本轮跳过", exc_info=True)
@@ -1610,26 +1924,72 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             msg_id = str(msg.get("message_id") or msg.get("id") or "")
             if money_flow_mod.is_duplicate(state, text, ts, msg_id):
                 return
-            res = money_flow_mod.apply_gift(state, amount, now, text, msg_id)
+            res = money_flow_mod.apply_gift(state, amount, now, text, msg_id, stream_id=stream_id)
             try:
                 append_event_log(self._data_dir, [res["row"]], at=now)
             except Exception:  # noqa: BLE001
                 log.debug("收钱事件日志写入失败", exc_info=True)
             self._save()
-            log.info("收到用户转账零花钱 %g 元，当前余额 %g", res["amount"], res["money"])
-
-            # 收了钱自然回一句：走模型现场组织，模型没开或没说好就安静收下。
-            if bool(getattr(getattr(self.config, "llm", None), "enabled", False)):
-                prompt = ("对方刚给你转了 %g 元零花钱（现在你钱包里约有 %g 元），你开心地用平时说话的语气"
-                          "给他回一句微信，一句话（8~40字），别用括号写动作，别复读转账数字格式。" % (res["amount"], res["money"]))
-                try:
-                    reply = str(await self._llm_generate(prompt, str(self.config.llm.task_for("polish"))) or "").strip()
-                    if 4 <= len(reply) <= 60 and "\n" not in reply and "{" not in reply:
-                        await self.ctx.send.text(reply, stream_id)
-                except Exception:  # noqa: BLE001
-                    log.debug("收钱回话生成失败，已静默入账", exc_info=True)
+            log.info("收到用户转账 %g 元，当前余额 %g（已挂起到账提示，交当轮回复自然回应）", res["amount"], res["money"])
         except Exception:  # noqa: BLE001 - 收钱失败不挡正常聊天
             log.debug("转账入账处理失败", exc_info=True)
+
+    @HookHandler(
+        "chat.receive.after_process",
+        name="mai_student_stuff_gift_promise",
+        description="你在私聊里答应给她买的小东西，记成你送的并等到货",
+        mode=HookMode.OBSERVE,
+        error_policy=ErrorPolicy.SKIP,
+    )
+    async def record_stuff_gift_promise(self, message: Optional[Dict[str, Any]] = None,
+                                        **kwargs: Any) -> None:
+        """识别「给你买XX/送你XX」承诺：不在这里插话，只挂承诺账本等她回家拆开。
+
+        与红包/转账入账完全分开，不受 money_gift_enabled 开关影响；群聊、非指定对象忽略。
+        """
+        try:
+            if self.world is None or not bool(getattr(self.config.world, "enabled", True)):
+                return
+            cfg_s = getattr(self.config, "stuff", None)
+            if cfg_s is None or not getattr(cfg_s, "enabled", True):
+                return
+            if not bool(getattr(cfg_s, "gift_bind_enabled", True)):
+                return
+            msg = message if isinstance(message, dict) else kwargs.get("message")
+            if not isinstance(msg, dict) or msg.get("is_notify"):
+                return
+            info = msg.get("message_info") if isinstance(msg.get("message_info"), dict) else {}
+            if info.get("group_info"):
+                return
+            chat_type = str(msg.get("chat_type") or info.get("chat_type") or "").strip().lower()
+            if chat_type and chat_type != "private":
+                return
+            stream_id = str(msg.get("session_id") or msg.get("stream_id") or "").strip()
+            if not stream_id:
+                return
+            allowed = await self._hint_streams()
+            if stream_id not in allowed:
+                return
+            raw_target = str(getattr(self.config.voice, "target_qq", "") or "").strip()
+            sender_id = ""
+            user_info = info.get("user_info") if isinstance(info.get("user_info"), dict) else {}
+            sender_id = str(user_info.get("user_id") or msg.get("user_id") or "").strip()
+            if raw_target:
+                qqs = voice_targets.parse_qqs(raw_target)
+                if not sender_id or not qqs or sender_id not in qqs:
+                    return
+
+            text = meal_dialogue_mod.message_text(msg)
+            now = datetime.now().replace(microsecond=0)
+            matched = stuff_mod.match_gift_promise(text, self.world.state)
+            if not matched:
+                return
+            msg_id = str(msg.get("message_id") or msg.get("id") or "")[:64]
+            if stuff_mod.add_promise(self.world.state, matched, text, now, msg_id):
+                self._save()
+                log.info("记下了你答应给她买的小东西：%s（等她回书桌旁拆开）", matched.get("name"))
+        except Exception:  # noqa: BLE001 - 承诺识别失败不影响正常收消息
+            log.debug("礼物承诺识别处理失败", exc_info=True)
 
     @HookHandler(
         "chat.receive.after_process",

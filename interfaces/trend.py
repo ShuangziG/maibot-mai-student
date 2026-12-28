@@ -241,6 +241,9 @@ def trend_texts(now_view: Dict[str, Any], needs: Dict[str, Any],
         lines.append("状态：%s" % "，".join(states))
     if latest:
         lines.append("刚才：%s" % latest)
+    stuff_note = _text(now_view.get("stuff_note")) if isinstance(now_view, dict) else ""
+    if stuff_note:
+        lines.append("手边：%s" % stuff_note[:110])
     if not lines:
         return "", ""
     body = "\n".join(lines)

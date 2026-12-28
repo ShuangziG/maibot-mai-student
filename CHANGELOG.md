@@ -3,6 +3,64 @@
 > 本文件面向使用者与对接方（尤其是麦麦身体）。
 > 功能与配置说明见 [README](README.md)；版本号遵循只加字段、不删旧字段的兼容原则，存档 `schema_version` 仍为 `1`。
 
+## v1.5.0（2026-12-28）
+
+> 本版以 GitHub 已发布正式版 **v1.4.0**（tag 与 Release `v1.4.0 · 吃饭推荐修复-起床气` 均已发布，对应提交 `27a2cc8`）为基线，是 v1.4.0 的下一个版本。版本号与 `CONFIG_VERSION` 统一为 **1.5.0**，存档 `schema_version` 仍为 `1`。**配置只增不删**：`[voice]` 新增 2 个可选字段、新增 `[stuff]` 配置节（5 个可选字段，共 7 个新字段，旧 config.toml 自动补默认值），没有删除或改名任何旧字段。
+
+### 主动早晚安问候
+
+- **补上的空白**：此前主动说话冲动只有事件、线程进度、社交愿望、状态与随拍五类，没有「刚起床 / 准备睡了」的作息节点冲动；而默认 `start_hour=7`、课堂免打扰与 `adaptive_rhythm` 抽样又天然压住清晨，`slot_kind == "sleep"` 和 `end_hour` 又压住睡前，导致早晚安几乎只能靠用户先开口。
+- **怎么触发**（新增纯逻辑模块 `voice/greeting.py`）：
+  - **早安**：从当天真实日程 `wake` 格起点（拿不到再退 `rhythm.wake` / `bounds.wake` / 06:50+浮动）起算，落在 `greeting_window_minutes`（默认 **45** 分钟，15–120）窗口内，且当前不在睡觉。
+  - **晚安**：从当晚预计入睡时刻 `bounds.bedtime`（含模型 20:00 后定的入睡点，可跨零点）前 `window` 分钟到前 **5 分钟**之间触发；跨零点后那一小段由 `night_bounds()` 取昨夜 `bounds.bedtime` 配今天 `bounds.awake_until`，只对仍处于 `awake_until` 内未睡的时段生效，避免把凌晨当成新的一天又道一遍或因新一天 `bedtime` 不同而提前关窗。
+  - **账本去重**：记在 `state.evolution["greeting_ledger"]`（`{"date", "done": [...]}`），随 `_save()` 落盘，重启不重复；晚安按「哪一晚」算日期键（凌晨 3 点前归前一晚），跨零点续窗也不会重发。
+- **门槛与抽样**：
+  - `share.gate()` 新增关键字参数 `ignore_hours: bool = False`（默认 False，原有调用与测试行为不变）；早晚安传 `ignore_hours=True`，只跳过 `start_hour`/`end_hour` 硬卡，**睡着、`quiet_in_class`、每日主动上限 `daily_limit`、最短间隔 `min_gap_minutes` 照守**，同时仍过 `proactive_enabled` 总开关、`_attempt_ready` 冷却和正在商量外食的避让（`meal_dialogue.pending`）。
+  - 早晚安**不走 `adaptive_rhythm` 抽样**——清晨对方还没活跃不该把她道早安的机会抽掉。
+- **文案生成（不写死台词）**：首选走 `_trigger_planner_speech` 递给 planner（对宿主直接传 `intent="greeting"`，宿主只校验 `intent` 非空、会把首行原样给 planner；reason 为「早上刚起床/差不多准备睡 + 道早安/晚安趋势 + 说不说怎么说由你判断」）；planner 通道不可用或未开时退回 `share.decide` 由插件 LLM 现场写短句（prompt 口径 **2–40 字**，`accept` 对 `kind="greeting"` 长度校验为 **2–45 字**留余量，允许「早安」这类两字回复）。只有 LLM 也没开/不可用时才退回 `fallback()` 的极短兜底词「早安」「晚安」。planner 接走后记一次账本；直发路径只在**发出去**或**模型明确判断 `send=false`** 时记当日账本，纯调用/发送异常不烧当天机会，靠 `_last_attempt_at` 最短间隔冷却后在剩余窗口内再试，不会每分钟刷屏。
+- **接入位置**：`plugin.py` 新增 `_maybe_greet(now)`，在 `_tick_once` 里先于 `_maybe_speak` 调用；本轮处理了问候就直接返回（同一拍不再叠加普通主动发言或要钱消息）。`_trigger_planner_speech` 只对 `photo` 映射 `intent="share"`，`greeting` 保持原类型名。
+- **新增配置**（`[voice]` 节，旧配置自动补默认值）：
+  - `greeting_enabled: bool = true`（主动道早安和晚安）；
+  - `greeting_window_minutes: int = 45`（早晚安窗口时长，15–120 分钟）。
+
+### 书桌小角落、宿舍/家里零食抽屉、零花钱拆分与送礼绑定（B 方案）
+
+- **按真实住处收纳的边界（大学宿舍上床下桌）**：新增纯逻辑模块 `sim/stuff.py`（状态全部挂在 `state.evolution["stuff_ledger"]`，不动存档 `schema_version`）。摆件、小垃圾和抽屉零食**固定放在她的床位书桌旁**，而不是跟身或只放家里：
+  - **归属地判据**（新增纯函数 `desk_place_kind(state, cfg=None) -> "dorm"|"home"`）：大学全日制各难度均为 `"dorm"`（四人间上床下桌，东西在宿舍床位书桌与桌下抽屉/零食柜）；中学住宿生（`clock.is_boarding` 为真，困难档）为 `"dorm"`；中学走读生（简单/普通档）为 `"home"`（家里书桌）。
+  - **在场判据**（`plugin.py` 的 `_home_status` 方法名与 `(bool, loc, life_kind)` 三元组签名保留以兼容既有测试桩，内部判据改为收纳地）：`current.location` 必须等于目标收纳地（`"宿舍"` 或 `"家"`）且 `kind != "sleep"`，异常 fail-closed 返回 False。买/吃/补货/拆礼物还要求当前时段 `kind` 在 `free`/`rest`（`summary_text` 对 `sleep`/`class`/`study`/`exam` 一律返回空）。
+  - **不串场效果**：大学生在教室/图书馆/食堂/操场/教学楼/校外/路上，或放假在家但东西留在宿舍时，均**不吃零食、不摆不换桌面、不拆礼物**，主动说话候选里的 `stuff` 冲动在 `_maybe_speak` 被过滤，`trend.trend_texts` 只在 `now_view` 带 `stuff_note` 时渲染一行「手边：…」（不带该键时输出与原版逐字一致）。过期清理与生活费到账后的零花钱划拨不受位置限制，但过期提示只有她回到收纳地才进事件和趋势。
+  - **文案场景同步**：`commit_trinket`/`commit_restock`/`commit_eat`/`commit_promise`/`flush_expired_pending`/`summary_text` 均新增关键字参数 `place_label: str = "家"`（默认与旧测试直接调用兼容），宿舍场景写「在宿舍」「宿舍床位书桌角」「宿舍桌下零食柜」，不再嘴上说「在家」人其实在宿舍。原 `is_home_location(location)` 纯函数保留。
+- **桌面小角落（26 款通用无外部 IP 小垃圾）**：单价大多 **6.5–15 元**（卡皮巴拉小木鱼、发财小麻将、慢回弹捏捏、石膏小猫、手帐胶带、咕卡、答案之书、积木盆栽、小夜灯等，含 2 款盲盒/盲袋）。在家空闲时按分钟概率动念，**3 天购买冷却 + 每周自动下单最多 2 次**；桌上最多 **5 件**，满员摆新优先把最旧的非 `user_gift` 物品收进 `stash`（上限 20 条，你送的尽量留桌面）；盲袋盲盒约 **22%** 概率拆到普通非心仪款直接收抽屉并生成低一点权重的事实趋势。
+- **抽屉零食柜（20 种，全部预绑身体可选精确英文 key）**：20 个 `food_key` 均在本机身体插件 `body/food.py` 的 `FOODS` 中离线核实存在且 `selectable=True`（如 `Bread`、`ChiffonCake`、`PotatoChips`、`Seaweed`、`Soda`、`IcedTea`），避免中文名被身体解析成水或鸡蛋或整包拒收。库存 `< 5` 包且距上次补货 `>= 3` 天补一批（3–6 件、总价控制在约 26 元内）；吃零食只在她在书桌旁（宿舍或家）空闲时段，每天最多 `daily_snack_limit`（默认 **2 次**，0–6）且间隔 **2 小时以上**，越饿越想吃解馋的、压力大偏好甜薯片、21 点后饮料权重降到 0.25 倍，并按食物保质期（10–120 天）合并批次清过期。
+  - **投喂确认后才扣库存**：先纯函数 `plan_eat` 不改账 → 插件 `_stuff_eat` 调 `bridge.write([{"op":"log_meal","items":[英文key],"meal_kind":"snack"|"drink","portion":...,"request_id":每次唯一}])` → 回执 `ok=True` 且 `accepted is not False` 才 `commit_eat` 扣库存、记事件与 `talk` 事实。身体在线但明确拒收/异常时不扣库存不动钱，并记 `last_eat_fail_at` 冷却 2 小时避免反复敲接口；身体不在线（`available() == False` 或 `NullBridge`）走本地轻量降级入账（小幅 `hunger -0.07`）。
+- **零花钱与生活费拆分 + 危险消费硬闸**：
+  - 原 `needs.money` 继续担任吃饭/日常开销生活费（引擎发 1800 元/30 天、扣饭钱、收转账红包、`money_ask` 阈值判断全部不改，不影响既有基线测试）。`maintenance` 首次初始化按 `pocket_ratio`（默认 **0.25**）从当前 `needs.money` 划一笔进 `stuff_ledger.pocket`（`split_done` 保证只拆一次：如 800 拆成 600 吃饭钱 + 200 零花钱，钱只搬运不增发）；之后周期划拨改由**本轮引擎实际发放笔数 `allowance_grants`** 驱动（`_tick_once` 统计本轮 `world.tick` 返回 `result.notes` 中「生活费到账」条数，含 deferred 放行后的第二次 tick 累加），不再按 `day_no % 30` 猜发钱日（旧写法会因 `_day_settle` 先 +1800 再 `advance_day` 的时序提前 24 小时搬旧饭钱并记死 `last_pocket_topup_day`）；`grants > 0` 且非首次初始化当拍（`not initialized_now`，防老存档 `day_no=30` 首拍或首拆恰逢发钱日时双重划拨）才从 `needs.money` 按 `min(1800 * pocket_ratio, pocket_cap - pocket, meal)` 搬运，最多 `min(grants, 12)` 次，受 `pocket_cap`（默认 **400 元**）封顶。
+  - `quote_purchase`：优先扣零花钱，差额动用 `needs.money`。`use_meal == 0` 为 `safe`；动用饭钱但剩余饭钱 `meal_after >= max(45, 距下次发钱天数 * 15)` 为 `tight`（允许下单并在事实里写明动了一点饭钱要省着花）；低于该安全线为 `danger`。**`danger` 绝不调用 `pay_for` 扣款下单**，只调 `commit_caution` 把物品写入 `wants`（最多 3 条）并每天最多生成一条带「根本没下单、零花钱和饭钱现状、真买危险」事实的 `caution_` 趋势；`summary_text` 在她处于书桌旁时也会把未买心愿与当前零花钱余额作为预算提醒一起递给 LLM。
+- **你答应给她买的 → 标记礼物来源**：独立 OBSERVE 钩子 `record_stuff_gift_promise`（`chat.receive.after_process`，只监听指定私聊与目标 QQ：配了 `target_qq` 时 `chat_type` 非空且非 `"private"` 直接拒、`sender_id` 为空或不在 `parse_qqs(target_qq)` 内直接拒；不受 `money_gift_enabled` 开关影响，不在钩子里自动插话）。`match_gift_promise` 纯规则匹配：排除否定/反悔词、疑问反问词（含 `好不好/怎么样/行不行/要不要/考虑`）、过去式已买前缀（`_PAST_PROMISE_RE`：昨天/前天/上次/上周/之前/上个月等 10 字内带「给你买/送你/我给你买」）与已收货追问词（「收到了/收到没/还喜欢/还在用/用完了」），**只认她 `wants` 心愿 + 内置 26 款摆件与 20 种零食品关键词（池外奶茶/冰美式/瓶装水等不自动绑定）**，支持「就给你买那个吧」关联最近心愿；命中后 `add_promise` 去重（24 小时消息指纹 + 未收货同款去重，并把该项从 `wants` 摘掉防她自己重复买），`due_at` 定在 **2–6 小时**后。到期且她回到书桌所在收纳地（宿舍或家里）醒着时 `commit_promise` 摆上桌面（`source="user_gift"`、`source_label="你答应给我买的"`，手边摘要显示「你送的XX」）或放进零食柜（`from_user=True`，之后 `commit_eat` 事实写明「是你买的」），**全程不扣她的零花钱和饭钱**。自己买/投喂/收到礼物的分享冲动统一走 `kind="stuff"`，在 `_trigger_planner_speech` 对宿主映射 `intent="share"`，`share.build_prompt` 对 `stuff` 明确要求「绝不能把没下单写成已经买了」，`share.accept` 沿用既有硬校验，`fallback` 只照实转述事实短句；`_note_offered_impulse` 与 `_note_said` 调 `mark_talked` 保证不重复翻同一件事。
+  - **`talk` 事实时效与判不发销账**：`_queue_talk` 写入 `ttl` 字段，`pending_talks` 按 `age > ttl` 或 `age < -300`（容 5 分钟时钟回拨）过滤；吃零食/补货/摆件/拆礼物等即时小事默认 `ttl=7200s`（**2 小时**），「只是想买没下单」心愿纠结 `commit_caution` 传 `ttl_sec=21600`（**6 小时**），不再统一 24 小时导致次日早上冒出「刚吃了一包」。`_maybe_speak` 中 `share.decide` 返回 `None`（模型判 `send=false`；LLM 异常仍走非空 `fallback` 不会误销账）且 `impulse.kind == "stuff"` 时立即 `mark_talked` 并 `_save()`，不再隔天重试。
+- **新增配置**（`[stuff]` 节，旧配置自动补默认值，`__ui_label__` 为「桌面小物与零食」）：
+  - `enabled: bool = true`（书桌小角落和零食抽屉总开关）；
+  - `pocket_ratio: float = 0.25`（零花钱占生活费比例，0–0.5）；
+  - `pocket_cap: float = 400.0`（零花钱攒满上限，50–1000 元）；
+  - `daily_snack_limit: int = 2`（在书桌旁一天最多拆几次抽屉零食，0–6）；
+  - `gift_bind_enabled: bool = true`（把你答应给她买的记成礼物）。
+
+### 收钱回话去固定化：去掉插件自写直发，改为回复提示词注入「已到账」
+
+- **问题根因**：`record_money_gift`（`chat.receive.after_process`）把钱加进 `needs.money` 后，还会自己再跑一次 `_llm_generate`（prompt 写死了「开心地」「零花钱」），拿到一句话后 `ctx.send.text` 直接发给用户。这条插件直发与宿主针对用户转账消息正常跑出的 planner/replyer 回复并行双轨生成，导致一笔转账后同时出现「谢啦，正好够买奶茶」和傲娇吐槽两批口径冲突的回复。
+- **改法**：
+  - 删除收钱后的 LLM 代写与 `ctx.send.text` 直发块；`record_money_gift` 只负责识别金额、去重、入账、`append_event_log` 和 `_save()`，不再发话、不再单独触发 LLM。
+  - `sim/money_flow.py` 的 `apply_gift` 新增关键字参数 `stream_id: str = ""`（默认兼容旧调用），在 `state.evolution["money_flow"]["gift_notices"]` 记一条 `{amount, ts, stream, used: false}`（保留 1 小时内最近 20 条）；新增纯函数 `gift_notice_text(state, now_ts, stream_id)` 与 `mark_gift_notices_used(state, now_ts, stream_id)`。
+  - `inject_replyer_trend`（`maisaka.replyer.before_request`）在过掉 `world`/`stream_id`/目标私聊范围校验后，读取最近 **180 秒**内未消费、属于当前会话（或来源会话为空）的到账记录，拼一条纯事实括号注 `（已到账：支付宝收款 30 元，现有余额为 70 元）`（金额与当前钱包真实余额用 `%g` 格式化，不加任何「开心地」「自然回应」之类的情绪或行为指令）；多笔连转合并为 `（已到账：支付宝收款共 80 元（2 笔），现有余额为 180 元）`。该提示**不受 `voice.inject_hints=false`、普通 replyer 10 分钟趋势节流或睡觉状态普通趋势早退影响**，也不调用 `_hint_throttled` 消耗普通趋势节流额度；只有成功写进 `extra_prompt` 才销账（`used=True`）并 `_save()`，防止同一笔钱在后续闲聊里反复念叨。prompt 只陈述已到账事实与当前余额，不规定开心/道谢等固定情绪。
+
+### 测试与文档
+
+- 新增 `tests/test_greeting.py`（11 项）：覆盖真实起床时间解析与回退、早晚窗口边界、跨零点 `awake_until` 与账本归晚去重、`gate(ignore_hours=True)` 只放钟点不放硬门槛、问候 prompt/2–45 字校验/短兜底、`adaptive_rhythm` 高阻值下仍递 planner（`intent="greeting"`）、自定义 `end_hour` 下晚安触发与睡觉/开关拦截、planner 关时 LLM 直发与 LLM 关时短词直发及额度记账，以及 review 回归三项（真实 `Engine._bounds` 跨零点全尾段逐分钟放行、插件跨零点用昨夜 `bedtime` 拼窗、直发异常不烧账本但模型 `send=false` 记帐）。
+- 新增 `tests/test_stuff.py`（31 项）：覆盖零食 key 合法性及与本机身体 `FOODS` `selectable` 对账、800 拆 600+200 幂等与 30 天划拨封顶守恒、`safe`/`tight`/`danger` 报价与 `danger` 绝不扣钱、收纳地判据（`is_home_location` 纯函数与新增 `desk_place_kind` 对大学各难度/中学住宿困难档/中学走读的分流）与趋势不泄露、插件级教室/食堂/路上/教学楼等非收纳地满概率连跑零库存/零桌面/零礼物拆包变化（大学生放假在家也不隔空翻宿舍抽屉）、非收纳地 `_maybe_speak` 过滤 `stuff` 与在收纳地递 planner 后销账不重复、身体收投喂成功才扣库存、拒收不动账并冷却 2 小时、离线降级、每日限额与 2 小时间隔、送礼正负匹配与否定反问不误绑、承诺到货不花她的钱且标来源（含宿舍拆你送的礼物上桌）、桌面满员优先换旧保你送的、收你买的零食拆开吃标明来源并通过 `share.accept`、趋势 `stuff_note` 可选兼容、过期清理回书桌旁才报、私聊承诺钩子过滤群聊；4 项大学宿舍专项（`desk_place_kind` 三学段/难度分流、真实 `_home_status` 对宿舍 free/rest/sleep 与教室/食堂/家/图书馆/校外判定及走读身份切换、宿舍场景文案与 `summary_text` 只写「在宿舍/宿舍桌下零食柜」不写「在家/家里」、插件在宿舍 `_maybe_stuff` 拆你送的摆件标 `user_gift` 且文案场景为宿舍）；5 项 review 回归（老存档 `day_no=30` 首拍不双拆、真实 `SimWorld` 32 天循环里零花钱只在 1800 到账那一拍按增量搬进并封顶守恒、`talk` 2h/6h 分级过期与 `mark_talked` 即时生效、模型判 `send=false` 时 `stuff` 冲动销账不重试、承诺钩子空 `sender_id`/非目标 QQ/非 private `chat_type`/过去式严格拒绝后合法私聊正常入库）。
+- 扩充 `tests/test_money_and_meal_fix.py`（新增 3 项）：收钱入账全程不调 LLM、不 `ctx.send.text` 直发但钱真实入账并挂到账通知；被 10 分钟趋势节流或关闭 `inject_hints` 时 `inject_replyer_trend` 仍把「已到账」拼进 `extra_prompt` 且仅注入一次；多笔合并金额文案、超 180 秒窗口自动失效与跨会话隔离。
+- **实测验证**：全量 **1047 项测试通过，0 failed**（Anaconda Python 实测退出码 0）；`tools/verify-plugin.ps1 -PluginDir plugin/maibot-mai-student` ALL GREEN（`IMPORT_OK`、`CONFIG_OK`、manifest `version=1.5.0`）。宿舍归属版另跑真实 `Engine` 大学 14 天模拟（4032 个 5 分钟采样点，覆盖宿舍、教室、图书馆、教学楼、食堂、操场、活动室、校外、校外小店、家）：非宿舍位置发生吃零食或加摆件 **0 次**；在宿舍正常吃零食、补货与添置小摆件，你答应买的礼物在回宿舍后拆开上桌并标 `user_gift`、不扣她的钱，生成的分享事实均为「在宿舍…」「宿舍桌下零食柜…」。
+- `README.md` 更新 `[voice]`、`[stuff]` 配置表并补「早晚安问候」「小书桌、零食抽屉和零花钱」小节（写明大学/住校生放宿舍上床下桌、走读生放家里书桌与各自在场条件），理顺吃饭钱包与自由零花钱的用词区别，顺手修正 `config_version` 两处 `1.3.0` 旧字样残留与早晚安 `intent` 描述；版本号、`CONFIG_VERSION` 与 `test_activity_rhythm.py` 中的基线断言统一升至 `"1.5.0"`。
+
 
 ## v1.4.0（2026-12-27）
 

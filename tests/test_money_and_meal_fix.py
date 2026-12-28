@@ -146,6 +146,76 @@ def test_money_gift_hook_credits_balance_and_dedupes(monkeypatch):
     assert len(gift_rows) == 1 and "canteen" not in gift_rows[0]["meta"]
 
 
+def test_money_gift_never_sends_direct_llm_reply(monkeypatch):
+    plugin, _ = _money_plugin(monkeypatch, money=40.0, llm_on=True)
+
+    async def forbidden_llm(*a, **k):
+        raise AssertionError("收钱入账不应再单独调 LLM 写收钱回复")
+
+    plugin._llm_generate = forbidden_llm
+    msg = {"message_id": "mg-1", "session_id": "stream-1", "chat_type": "private",
+           "message_info": {"group_info": None, "user_info": {"user_id": "2710555725"}},
+           "processed_plain_text": "给你30块钱", "raw_message": [{"type": "text", "data": "给你30块钱"}]}
+    asyncio.run(plugin.record_money_gift(message=msg))
+    assert plugin.world.state.needs.money == pytest.approx(70.0)
+    assert plugin.sent == [] and plugin.triggers == []
+
+    rows = plugin.world.state.evolution["money_flow"]["gift_notices"]
+    text = mf.gift_notice_text(plugin.world.state, rows[0]["ts"] + 1, stream_id="stream-1")
+    assert text == "（已到账：支付宝收款 30 元，现有余额为 70 元）"
+
+
+def test_gift_notice_injected_even_when_throttled_or_hints_off(monkeypatch):
+    import time as _time
+    plugin, _ = _money_plugin(monkeypatch, money=100.0, llm_on=True)
+    msg = {"message_id": "mg-2", "session_id": "stream-1", "chat_type": "private",
+           "message_info": {"group_info": None, "user_info": {"user_id": "2710555725"}},
+           "text": "发个红包50", "raw_message": "发个红包50"}
+    asyncio.run(plugin.record_money_gift(message=msg))
+    assert plugin.world.state.needs.money == pytest.approx(150.0)
+
+    # 1) 刚在 10 分钟节流窗内：普通趋势被节流跳过，但「已到账」仍进 extra_prompt
+    plugin._hint_last["replyer:stream-1"] = _time.time()
+    res = asyncio.run(plugin.inject_replyer_trend(session_id="stream-1", extra_prompt="原有要求"))
+    ep = res["modified_kwargs"]["extra_prompt"]
+    assert "原有要求" in ep and "已到账" in ep and "50" in ep and "150" in ep
+
+    # 2) 已用于当轮回复，紧接着下一拍不再重复塞这笔到账
+    res2 = asyncio.run(plugin.inject_replyer_trend(session_id="stream-1", extra_prompt="原有要求"))
+    ep2 = (res2 or {}).get("modified_kwargs", {}).get("extra_prompt", "原有要求")
+    assert "已到账" not in ep2
+
+    # 3) 用户关了普通 inject_hints 时，收到新转账仍然能看到已到账提示
+    plugin.config.voice.inject_hints = False
+    msg2 = dict(msg, message_id="mg-3", text="再转你20", raw_message="再转你20")
+    asyncio.run(plugin.record_money_gift(message=msg2))
+    res3 = asyncio.run(plugin.inject_replyer_trend(session_id="stream-1", extra_prompt="要求X"))
+    ep3 = res3["modified_kwargs"]["extra_prompt"]
+    assert "已到账" in ep3 and "20" in ep3 and "170" in ep3
+
+
+def test_gift_notice_multi_merge_expiry_and_stream_isolation():
+    import time as _time
+    st = WorldState()
+    st.needs.money = 100.0
+    now_dt = datetime.now()
+    ts = now_dt.timestamp()
+    mf.apply_gift(st, 30.0, now_dt, "给你转30", "a1", stream_id="s-A")
+    mf.apply_gift(st, 50.0, now_dt, "给你转50", "a2", stream_id="s-A")
+    assert st.needs.money == pytest.approx(180.0)
+
+    # 另一个会话看不到这笔到账
+    assert mf.gift_notice_text(st, ts + 10, stream_id="s-B") == ""
+    merged = mf.gift_notice_text(st, ts + 10, stream_id="s-A")
+    assert merged == "（已到账：支付宝收款共 80 元（2 笔），现有余额为 180 元）"
+
+    # 标记用后清空；超 3 分钟窗口未消费也不反复提
+    assert mf.mark_gift_notices_used(st, ts + 20, stream_id="s-A") is True
+    assert mf.gift_notice_text(st, ts + 30, stream_id="s-A") == ""
+    mf.apply_gift(st, 15.0, now_dt, "给你转15", "a3", stream_id="s-A")
+    assert mf.gift_notice_text(st, ts + mf.GIFT_NOTICE_WINDOW_SEC + 5, stream_id="s-A") == ""
+
+
 # ---------------------------------------------------------------- 3. 词表外菜名审核
 
 def test_smart_dish_review_blocks_nonfood_and_accepts_real_dish():
