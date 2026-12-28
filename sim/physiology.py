@@ -436,11 +436,15 @@ def _meal(state: WorldState, slot: Any, r: Any,
     选餐在 sim.meals.plan_meal 里完成；本函数负责扣款、补需求、落成事件及饭后用药。
     """
     n = state.needs
-    # 只有这一顿收到过对方的明确推荐才会带 preferred；用过即清，不延续成下一顿的偏好。
+    # 只有这一顿收到过对方的明确推荐或超时自选记录了日程计划菜才会带 preferred；用过即清。
+    # preference.source == "user" 才算用户推荐；self_timeout 只作本人决定偏好传入 plan_meal，
+    # 实际吃了什么由 note_settled_meal 回写到 last.actual_dish。
     preferred = dialogue_mod.preferred_for(state, slot)
+    is_user_rec = bool(preferred) and dialogue_mod.preferred_source_for(state, slot) == "user"
     plan = meals_mod.plan_meal(state, slot, r, at_home=bool(at_home), preferred=preferred)
     dialogue_mod.consume_preference(state, slot)
-    followed = bool(preferred and plan["venue"] == "校外小店" and plan["name"] == preferred)
+    followed = bool(is_user_rec and plan["venue"] == "校外小店" and plan["name"] == preferred)
+    rec_meta = (preferred or None) if is_user_rec else None
     menu, cost, quality = str(plan["name"]), float(plan["price"]), float(plan["quality"])
     taste, poor, meal = str(plan["taste"]), bool(plan["poor"]), str(plan["meal"])
     venue, text, defect = str(plan["venue"]), str(plan["text"]), plan.get("defect")
@@ -454,12 +458,12 @@ def _meal(state: WorldState, slot: Any, r: Any,
     canteen = {"when": str(getattr(slot, "name", "") or ""), "quality": round(quality, 2),
                "taste": taste, "dish": menu, "venue": venue, "price": cost,
                "defect": defect, "reason": plan.get("reason"), "poor": poor,
-               "recommendation": preferred or None, "followed_recommendation": followed}
+               "recommendation": rec_meta, "followed_recommendation": followed}
     meta = {
         "food_quality": round(quality, 2), "taste": taste, "menu": menu,
         "cost": cost, "money_left": n.money, "meal": meal, "poor": poor,
         "writeback": True, "venue": venue, "defect": defect, "canteen": canteen,
-        "recommendation": preferred or None, "followed_recommendation": followed,
+        "recommendation": rec_meta, "followed_recommendation": followed,
         "cny_feast": bool(plan.get("cny_feast")),
     }
     if plan.get("cny_feast"):
@@ -467,6 +471,7 @@ def _meal(state: WorldState, slot: Any, r: Any,
     meal_tags = ["身体", "吃饭", taste, venue] + (["年夜饭"] if plan.get("cny_feast") else [])
     events = [_event(state, _slot_id(slot), "身体", text, valence,
                      meal_tags, meta, 1.2 if plan.get("cny_feast") else 1.0)]
+    dialogue_mod.note_settled_meal(state, slot, menu)
 
     # —— 例行吃药：只执行外部医嘱（麦麦身体经 set_medication 下达）——
     # 挂在三餐上。吃什么药、吃多久都照 plan 来，疗效不在这里算；

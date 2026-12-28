@@ -127,6 +127,10 @@ def pick_photo_event(events: Sequence[Any]) -> Optional[Tuple[str, str]]:
         text = str(getattr(event, "text", "")).strip()
         if not text:
             continue
+        # 刚摆上书桌的 AI 周边小物（手办/吧唧/亚克力挂件）：优先按具体外观文字拍小物特写，不画她自己
+        pt_key = str(meta.get("photo_trinket") or "").strip()
+        if pt_key:
+            return "trinket:" + pt_key, text
         explicit = str(meta.get("photo_scene") or "")
         if explicit in _SCENES:
             return explicit, text
@@ -176,7 +180,18 @@ def build_prompt(kind: str, text: str, roll: float, selfie_chance: float) -> Tup
     注意返回值不再直接当 API prompt 提交给绘图接口，而是作为随拍趋势的事实细节交给
     planner，由 planner 结合 draw 工具组织成真正的绘图 prompt 并配话。roll 只决定是否
     自拍；场景挑选按文本局部随机，稳定且贴合事件。
+    例外：kind 为 `trinket:<摆件key>` 时，直接返回该摆件内置的文字外观与材质描述
+    （`stuff.trinket_photo_prompt`），且 is_selfie 恒为 False。
     """
+    if kind.startswith("trinket:"):
+        try:
+            from ..sim import stuff as stuff_mod
+        except ImportError:  # pragma: no cover
+            from sim import stuff as stuff_mod
+        spec = stuff_mod.TRINKET_BY_KEY.get(kind.split(":", 1)[1])
+        prompt = stuff_mod.trinket_photo_prompt(spec) if spec is not None else ""
+        if prompt:
+            return prompt, False
     scene = _scene_for(kind, text)
     excerpt = _excerpt(text)
     if roll < selfie_chance:

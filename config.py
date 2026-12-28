@@ -15,7 +15,7 @@ from pydantic import field_validator
 
 from maibot_sdk import Field, PluginConfigBase
 
-CONFIG_VERSION = "1.5.0"
+CONFIG_VERSION = "1.6.0"
 
 
 def setting(label: str, **kwargs):
@@ -138,9 +138,10 @@ class WorldSection(PluginConfigBase):
         description="按学段解释：初中初一至初三，高中高一至高三，大学大一至大四；超出当前学段时按学段上限归一。",
     )
     major: str = setting(
-        "大学专业（可选）",
-        default="",
-        description="仅大学新生使用。留空时从人设读取明确的现读专业，再没有就由世界种子稳定分配；不是每次打开都随机变。",
+        "大学专业",
+        default="自动",
+        description="仅大学新生使用。选「自动」时优先取人设里明确的现读专业，再没有按世界种子稳定分配；也可直接选一个专业。开局定一次，不随打开页面变化。",
+        json_schema_extra={"placeholder": "自动（按人设或世界种子分配）"},
     )
     term: Literal["上学期", "下学期"] = setting(
         "起始学期",
@@ -156,7 +157,12 @@ class WorldSection(PluginConfigBase):
     semester_start: str = setting(
         "学期起始日",
         default="",
-        description="按 YYYY-MM-DD 填。不填就自动用开学季里最近的那个周一。",
+        description="按 YYYY-MM-DD 填。不填就自动用开学季里最近的那个周一；开启下方「学期与真实日期同步」时由真实校历决定。",
+    )
+    sync_calendar: bool = setting(
+        "学期与真实日期同步",
+        default=False,
+        description="默认关闭，旧档升级不改动原学期进度。手动开启后：保留当前学段和年级，按今天真实日期对齐上/下学期、周次和学期起始日，寒假跟春节走、春季开学跟寒假结束走。",
     )
 
 
@@ -643,6 +649,39 @@ class StuffSection(PluginConfigBase):
     )
 
 
+class WardrobeSection(PluginConfigBase):
+    """小衣柜：校服/常服/睡衣分夏冬；衣服放宿舍或家里衣柜，买衣复用小书桌零花钱。"""
+
+    __ui_label__ = "小衣柜"
+
+    enabled: bool = setting(
+        "开启小衣柜",
+        default=True,
+        description="开启后她有装着校服、常服、睡衣的小衣柜（分夏装和冬装），当前穿着会作为趋势递给模型。",
+    )
+    auto_change: bool = setting(
+        "按场景自动换衣服",
+        default=True,
+        description="初高中上课和教学日白天穿校服（寒暑假、节假日在家不穿），放学、周末或回宿舍/家里换常服；"
+                    "大学平时穿常服不强制校服；晚上 21 点后回到宿舍或家里换睡衣，睡着后保持睡衣。"
+                    "5–9 月穿夏装、11–3 月穿冬装，4 月和 10 月换季过渡不强切身上衣服。"
+                    "只有人在衣柜所在地且醒着才翻衣柜换装（刚建衣柜时会先补一套当前穿着）。",
+    )
+    buy_enabled: bool = setting(
+        "换季或缺衣时自己买新衣服",
+        default=True,
+        description="换季或缺当季衣服、校服想添换洗备用时，可能用自己的零花钱买新衣服（每 5 天最多一次、"
+                    "每周最多一件，复用零花钱账本与饭钱安全线，太冒险时只记心愿不扣款）。",
+    )
+    gift_bind_enabled: bool = setting(
+        "把你答应给她买的衣服记成礼物",
+        default=True,
+        description="开启后，你在私聊里明确说「给你买套睡衣/送你件羽绒服」这类池内衣物承诺时会挂账；"
+                    "需要同时开着「桌面小物与零食」的礼物绑定开关与总开关，等她回到衣柜所在地后拆开挂进衣柜，"
+                    "来源标你送的，不花她的钱。",
+    )
+
+
 class MaiStudentConfig(PluginConfigBase):
     plugin: PluginSection = Field(default_factory=PluginSection)
     world: WorldSection = Field(default_factory=WorldSection)
@@ -655,3 +694,4 @@ class MaiStudentConfig(PluginConfigBase):
     wake: WakeSection = Field(default_factory=WakeSection)
     photo: PhotoSection = Field(default_factory=PhotoSection)
     stuff: StuffSection = Field(default_factory=StuffSection)
+    wardrobe: WardrobeSection = Field(default_factory=WardrobeSection)

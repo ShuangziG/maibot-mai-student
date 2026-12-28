@@ -51,7 +51,7 @@ def choose_major(cfg: Any, profile: Any, stage: str, grade: int, seed: int) -> s
     if stage != stages.STAGE_COLLEGE:
         return ""
     explicit = str(_val(cfg, "major", "") or "").strip()[:40]
-    if explicit:
+    if explicit and explicit != "自动":
         return explicit
     if getattr(profile, "major", "") and getattr(profile, "major_status", "") == "current":
         return str(profile.major).strip()[:40]

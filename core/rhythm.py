@@ -211,7 +211,7 @@ def _vacation_index(day: date) -> int:
     """这个日期是长假的第几天（0 起）；非寒暑假按 0 算。"""
     name = calendar_mod.holiday_name(day)
     if name == "寒假":
-        return max(0, (day - date(day.year, 1, 25)).days)
+        return max(0, (day - calendar_mod.winter_vacation_begin(day.year)).days)
     if name == "暑假":
         return max(0, (day - date(day.year, 7, 10)).days)
     return 0
@@ -224,7 +224,7 @@ def _holiday_wind_progress(state: Any, day: date) -> Tuple[Optional[str], float]
         return phase, 0.0
     if calendar_mod.holiday_name(day) == "寒假":
         cny = calendar_mod.lunar_new_year(day.year)
-        wind_start = (cny + timedelta(days=5)) if cny is not None else (date(day.year, 1, 25) + timedelta(days=25))
+        wind_start = (cny + timedelta(days=5)) if cny is not None else (calendar_mod.winter_vacation_begin(day.year) + timedelta(days=25))
     else:
         wind_start = date(day.year, 7, 10) + timedelta(days=40)
     try:

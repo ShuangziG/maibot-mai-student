@@ -3,6 +3,67 @@
 > 本文件面向使用者与对接方（尤其是麦麦身体）。
 > 功能与配置说明见 [README](README.md)；版本号遵循只加字段、不删旧字段的兼容原则，存档 `schema_version` 仍为 `1`。
 
+## v1.6.0（2026-12-29）
+
+> 本版以远端 tag **v1.5.0**（提交 `021b7aa`）为基线，是 v1.5.0 的下一个正式版本。`_manifest.json`、`CONFIG_VERSION` 与 README 统一为 **1.6.0**，存档 `schema_version` 仍为 `1`。**配置只增不删**：新增 `[wardrobe]` 配置节（4 个可选字段，默认开启），并在 `[world]` 新增 1 个可选字段 `sync_calendar`（默认 `false`），不删除或改名任何旧字段键名。`[world].major` 默认值由 `""` 改为 `"自动"`，两者在 `choose_major` 中同义，旧配置里的 `""` 与表外手填专业继续兼容。
+
+### 新增小衣柜：校服、常服、睡衣分夏冬
+
+- **衣物池与衣柜**：新建纯逻辑模块 `sim/wardrobe.py`，内置 **23 款**衣物（校服 6、常服 10、睡衣 7），初始衣柜自带 6 件（夏冬 × 校服/常服/睡衣各 1 件），单类上限 5 件、衣柜常规上限 24 件（满柜全是你送的礼物时允许略超，不丢你的礼物）。
+- **衣柜位置与换装边界**：大学/中学住校生衣柜在宿舍，中学走读生在家里。只有人回到衣柜所在地且醒着（非睡觉时段）才会翻衣柜换装、自己买衣或拆衣服礼物；刚建账 `wearing` 为空时即使人不在收纳地也先补一套当前穿着，之后人在外绝不换装。身上穿的跟身走，普通现状提示新增一行 `穿着：…`（你送的衣服标「你送的XX」，照常受 `inject_hints` 开关与普通趋势节流约束）。
+- **穿什么规则**：
+  - **初高中**：教学日（按教学日历判定，排除寒暑假与节假日）**16 点前**穿校服；16 点后放学回到收纳地换常服，周末/假期也穿常服；晚上 **21 点后**回到收纳地换睡衣，睡着后不换。
+  - **大学**：平时穿常服不强制校服，晚上 21 点后回宿舍换睡衣。
+  - **季节**：5–9 月穿夏装、11–3 月穿冬装；4 月和 10 月为过渡月，身上不强切季节（身上还穿上一季），买衣则提前按下一季备货。
+- **自购闭环（复用零花钱账本）**：优先级为当季刚需缺货 > 初高中当季校服仅 1 套时添换洗备用 > 换季过渡月添常服 > 零花钱宽裕添新（含少量睡衣）。5 天冷却、每周自购上限 1 件（送礼不占额度），另受外拍概率闸与自由时段约束。报价、扣款与拦截直接复用 `stuff` 的 `quote_purchase` / `pay_for` / `commit_caution`；判 `danger` 时不扣款，只记入心愿单并产生「只是想买没买」的分享事实。自购运行条件同时要求 `[stuff].enabled` 开启（关掉小书桌总开关后自购与零花钱账本一起停下，自动换装不受影响）。扣款前先核对柜内已有同款直接跳过；若扣款后入柜仍返回未存入，调新增的 `stuff_mod.refund_for` 将零花钱与饭钱差额原额退回，杜绝吞钱；`commit_buy` 以 `not res.get("stored")` 判定未入柜。日常换装不主动分享，买到新衣或收到你送的衣才进 `stuff` 分享队列（`voice/share.py` 补了新衣服提示约束：区分已买/已收到和只是想买，并标明是不是你送的）。
+- **衣服送礼承诺**：`stuff.match_gift_promise` / `commit_promise` 支持衣物池（`cl:` 前缀、`kind="clothes"`，延迟导入避免循环引用）。在目标私聊明确说「给你买套睡衣」「送你件羽绒服」等，且 `[stuff]` 与 `[wardrobe]` 两侧的 `enabled`、`gift_bind_enabled` 都开着时挂账；`match_gift_promise` 新增 `allow_clothes` 参数，衣柜礼物开关关闭时在匹配阶段直接排除衣物池（含衣物心愿与「那个」指代），不会把同一句话里的摆件/零食承诺一并漏掉。到期由 `_maybe_stuff` 统一的 `due_promises` 循环拆包（不与同批摆件/零食礼物抢包裹），入柜标为礼物来源且不扣她的钱；`commit_gift` 清理了 `allow_extra=True` 下不可达的重复兜底分支，满柜全是礼物时也照常入柜不丢件。自购普通同款遇到你送的礼物版会替换成礼物版；已是礼物版时再多存一件。
+
+### 问吃什么：5 分钟未应答进入自动自选，并持续 10 分钟提示「已经点了xxx」
+
+- **修复的问题**：原先 5 分钟没回就超时自选并清掉 `pending`，普通趋势只注「在吃/刚才」，还受 `inject_hints` 与普通趋势节流限制；模型后续触发时上下文只剩她自己那句问吃什么，容易自己替用户回答，或顺着晚到的回复改口。
+- **触发与等待**：只在这顿饭本打算去校外小店换口味时（抓起就走早餐除外），在主动发言总开关、`meal_ask_enabled`（默认开）、`meal_ask_chance`（默认 0.65）与原有发言门槛都通过时才开口问。问出后进入等待状态（`pending.status == "asked"`），`_tick_once` 在仍等待时直接返回、不推进后续时段。收到有效菜名或「随便/你定」写入 `decision`，下一拍立即 `finish` 并入队立即结算、恢复日程推进。等了约 2～3 分钟（120–180 秒）没回轻催一次（只催一次），优先模型现场生成，模型不可用或校验不过退回固定短句兜底。
+- **超时自选与真实菜名绑定**（`sim/meal_dialogue.py`、`plugin.py`、`sim/physiology.py`）：
+  - 满 5 分钟未回或离饭点结束不足 6 分钟超时后，调 `set_self_choice_preference` 把日程生成的计划菜写入本顿 `preference`（`source="self_timeout"`），`finish` 落盘 `last.finished_at`，随即入队立即结算这顿。
+  - `physiology._meal` 把 `preferred` 传给 `plan_meal(preferred=...)` 作参考，且只有 `source == "user"` 才在事件 meta 写 `recommendation` / `followed_recommendation`（超时自选不冒充用户推荐）。结算后 `note_settled_meal` 把真实吃掉的菜名回写到 `last.actual_dish`。
+  - 新增 `unanswered_note(state, now_ts, stream_id="")`：仅当 `outcome` 为超时自选（`waited_five_minutes_self_choice` / `slot_ending_self_choice`）、距今在 10 分钟窗口内（`UNANSWERED_NOTE_SECONDS = 600`）、且请求注入的会话与当时被问私聊一致时返回：`（你刚询问了推荐吃什么，对方没有回应你，已经点了xxx，就按这个吃了。）`（`xxx` 优先取 `actual_dish`，未结算落盘前回退 `dish`）。窗口内对方晚回复不撤销提示也不改这顿已定的菜。超时前已回复、未真正问出口（`offer_not_confirmed` / 发送失败）、等待中或超过 10 分钟均不注入。
+  - `inject_planner_trend` 与 `inject_replyer_trend` 都拼上这条提示，不受 `inject_hints` 开关与普通趋势 10 分钟节流拦截，但仍受 `_hint_streams()` 会话名单与同源 `stream_id` 校验约束（不串群、不串别的私聊）；无需销账，到点自然失效。
+
+### 配置页分页与大学专业下拉扩充
+
+- **新增 `[wardrobe]` 配置节**：`enabled=true`（小衣柜总开关）、`auto_change=true`（自动换装）、`buy_enabled=true`（用零花钱买新衣）、`gift_bind_enabled=true`（衣服送礼绑定，需与 `[stuff]` 的对应开关同开）。
+- **大学专业下拉框与 36 专业课表**：`world.major` 在设置页改为下拉框（Schema 同时设 `type="select"` 与 `ui_type="select"`，宿主前端按 `ui_type` 渲染下拉控件），共 37 项 = `自动` + 36 个内置专业。在原 21 个基础上新增 15 个：电气工程及其自动化、土木工程、自动化、数据科学与大数据技术、物理学、生物科学、历史学、哲学、日语、教育学、工商管理、中医学、数字媒体艺术、环境工程、统计学。`MAJORS` 按信息类工科 → 其他工科与建筑 → 理科 → 医药 → 文法语言传媒 → 教育心理经管 → 艺术设计 **7 个大类顺序聚排**，每个新专业补了人设关键词映射与 6 门专属专业课，并补齐此前漏配的 `音乐学`、`天文学` 专业课表——至此 36 个专业全部有专属专业课池。底层配置类型仍为 `str`（不用 `Literal` 锁死），旧配置手填表外专业或空串均可正常通过校验；`persona_start.choose_major` 把 `"自动"` 与 `""` 同视为未指定（人设现读专业优先，其次关键词/种子分配）。
+- **设置页 6 标签页分页（宿主原生 `layout.type = "tabs"`）**：`plugin.py` 覆写 `build_config_schema`（宿主实例 `get_webui_config_schema` 默认走该类方法，类级/实例级均生效），把 12 个原配置节、86 个字段排成 6 个顶部标签页：基础设定（11 字段）、作息与睡觉（10）、主动说话与要钱（21）、小书桌与衣柜（9）、联动与扩展（20）、模型与高级（15），共 16 张分组卡。`voice`（21 字段）拆为 4 张短卡，`online` 拆出默认折叠的外部接口卡，`rhythm` 与 `engine`、`plugin` 默认折叠；每张卡配短中文说明，`rhythm` 卡片不再直接带出 6 行类 docstring。**只改展示分组，分组块的 `section["name"]` 仍是原 TOML 节名，保存时写回原节、不产生新 TOML 表**；未列入分组表的新增字段会自动并入该节第一张卡，未列入分组表的新增配置节会自动收进末页（修复了新节被误标已分配导致不进任何 tab 的兜底逻辑问题）。`config.py` 字段定义与 `CONFIG_VERSION` 结构未因分页变动。
+
+### 学期与真实日期同步开关（`[world].sync_calendar`，默认关闭）
+
+- **默认关闭保护旧档升级**：`config.py` `WorldSection.sync_calendar: bool = False`；`core/calendar.py` 新增模块级运行时旗标 `_SYNC_CALENDAR = False`（纯函数层默认 False，直接调用旧规则函数不受插件配置默认值影响）与 `set_sync_calendar` / `sync_calendar_enabled`。关闭时 `autumn_start` / `spring_start` / `semester_start_for` / `holiday_name` / `holiday_phase` / `advance_day` 全部走原有规则分支，`semester_start_for` 秋季 9 月第一个周一、春季 3 月第一个周一、寒假 1 月 25 日起 35 天均原样保留，旧档升级后学期、周次与起始日完全不变。
+- **同步模式校历（开启后生效）**：
+  - 秋季开学 `autumn_start` 改用 `sync_autumn_start`：9 月 1 日开学，逢周六顺延到 9 月 3 日周一，逢周日顺延到 9 月 2 日周一（如 2026 年 9 月 1 日周二即开学）。
+  - 寒假与春节绑定：新增 `winter_vacation_begin(year)` 与 `_winter_vacation_span(year)`，春节在农历表内时寒假从**正月初一前 14 天**开始、放到 `spring_start` 前一天；春季开学 `spring_start` 改用 `sync_spring_start`：**元宵节（初一+14 天）之后的第一个周一**（2027 春节 2/6 → 寒假 1/23～2/21、2/22 开学；2026 春节 2/17 → 寒假 2/3～3/8、3/9 开学）。农历新年表 `_LUNAR_NEW_YEAR` 覆盖 2024–2037 年，表外年份自动回退原固定规则。
+  - `holiday_name` 与 `holiday_phase` 在同步分支按 `_winter_vacation_span` 判定寒假起止与 rest/cny/winddown 阶段（winddown 仍从初六起并夹紧到 begin）；`rhythm.py` `_vacation_index` 与 `_holiday_wind_progress` 里两处 `date(year, 1, 25)` 硬编码改为调用 `winter_vacation_begin`（关闭开关时返回值不变）。暑假仍为 7 月 10 日起 50 天，法定节假日 `_FIXED_HOLIDAYS` 保持原固定表。
+  - `semester_start_for` 同步分支：秋季开学后返回当年秋季起点；春季开学后（且早于秋季开学）返回当年春季起点；1 月初至春季开学前的寒假窗口返回上一年秋季起点（寒假归属刚结束的上学期）。
+- **学期/周次对齐与推进（保留学段年级）**：新增 `calendar.sync_career_to_date(state, today)`：开关未开返回 False 且不改字段；开启时保留 `career.stage` 与 `career.grade`（夹到该学段 `1..max_grade`），按学期起点月份（>=7 月为上学期 `half=1`，否则下学期 `half=2`）写累计学期 `term = min(max_grade*2, (g-1)*2 + half)`，保证 `career.grade` 与 `term` 奇偶自洽（`label` 与 `semester_label` 一致）；`semester_start` 写入真实学期起点，按 `(today - start).days` 算 `day_no`（封顶 `total_weeks*7`）与 `week_no`（封顶 `total_weeks` 20，寒假内封顶第 20 周）。跨学年不自动升年级（遵循保留当前年级口径）。`exam_dates` 本就基于 `career.semester_start` 推算，起点对齐后考试周随之对齐。
+- **推进、补算与引擎接入**：`advance_day(state, day=None)` 在 `_SYNC_CALENDAR` 下走 `_advance_day_synced`（推进到被结算日 `day` 的次日并对齐，学期切换只切同年级上/下学期，不执行满 20 周 `term+1` 升年级逻辑，仍输出进入学期/周/考试/放假/周六补课 notes）。`engine.py` 新增 `_sync_calendar_from_cfg`（按 `_cfg_branch(self.cfg, "world", "sync_calendar", False)` 注入模块旗标），在 `catch_up`（含未推进早退、deferred 外食早退与正常收尾三处）、`settlement`、`_ensure_career` 接入；`_day_settle` 调 `advance_day(self.state, day)` 把日结日期传入，避免离线补算多天前先把 `career` 拉到终点导致超推；同步开启时 `_ensure_career` 改走 `sync_career_to_date`，不再执行旧逻辑用 `term` 反推覆盖 `grade`（顺带消除大学 `grade=4` 被 `min(3, ...)` 压成 3 的问题）。
+- **插件生命周期与热更新生效**：`plugin.py` 新增 `_sync_calendar_now(save=False)`，在 `_ensure_world`（`on_load`）、`on_config_update`（同步更新宿主热重载后 `world.cfg` 与 `world.engine.cfg` 引用、按需清 `_week_cache`）、`reset_world` 中调用；开启且 `career` 有变化时立即 `_save()` 落盘，关闭时不改 `career`（已对齐的位置直接交给原 20 周自由推进继续滚）。`_new_state` 在 `apply_new_student` 及起始日写入后按开关状态设旗标，开启时立即对齐 `st.career`（保留刚生成的学段年级）。`sync_calendar` 自动收纳进「基础设定 → 世界设定（开局）」卡（该组 `names=None`），配置字段总数由 85 增至 **86**（基础设定页 10 → 11）。
+
+### 桌面小垃圾新增 39 款「AI 周边」（12 模型娘 + 橘子萨卡班甲鱼）
+
+- **池子与规格**：`sim/stuff.py` 保留原 **26 款**通用小玩意不动（key、价格、`TRINKETS[:26]` 顺序均不变），在其后追加 **39 款** AI 周边，总池由 26 款扩到 **65 款**。角色共 13 个：GPT龙娘、Claude娘（ZipZipPipe 原设款）、Gemini猫娘、鲸鱼娘（DeepSeek）、Kimi娘、千问大小姐、GLM狐耳娘、Llama羊驼娘、豆包娘、文心一言娘、Grok娘、MiniMax娘，以及麦麦官方吉祥物**橘子萨卡班甲鱼**（橘色圆身白肚皮、头顶一根绿柄两片绿叶）。每个角色固定出手办（18.9～20.9 元）、吧唧（6.5～6.9 元）、亚克力平面挂件/钥匙扣（10.9～12.9 元）三款，`Trinket` 新增 `form` 与 `appearance` 两个带默认值字段，周边一律 `blind=False`（不做盲盒）。不新增任何配置字段，配置总数仍为 86。
+- **纯文字外观描述，不打包原图**：周边不携带也不分发任何参考立绘文件，只在 `appearance` 里存自行概括的角色外观文字（发型发色、服装配色、标志性小物；模型娘外观参考社区 ZipZipPipe 同人原设的非商业文字约定，其中明确标协议的为 CC BY-NC-SA 4.0）。`trinket_photo_prompt(item)` 把 `appearance` 按形态包装成可直接喂给绘图模型的纯文字 prompt：吧唧写 58mm 圆形马口铁徽章、金属包边微反光；亚克力写双面夹层亚克力平面挂件、银色小珠链、轮廓切割透光；手办写 Q 版 PVC 涂装小手办、圆形小底座摆木质书桌角，均补近景特写、柔和自然光、背景虚化与无水印/无多余文字标签。
+- **送礼承诺精确到形态**：`keywords` 不用裸「手办」「吧唧」「亚克力」「挂件」，也不给豆包娘放裸「豆包」（防「给你买个豆包吃」误绑玩偶），而是放角色别名加各形态的交叉词（手办/的手办/Q版手办；吧唧/的吧唧/徽章/的徽章；亚克力挂件/的亚克力挂件/亚克力/的亚克力/挂件/的挂件/钥匙扣/的钥匙扣），保证「给你买个千问的吧唧」「送你枚萨卡班甲鱼的钥匙扣」这类带「的」的短句最长词打分压过裸角色名、准确命中对应形态，裸角色名默认落该角色第一款（手办）。价格仍走原有零花钱/饭钱安全线规则。
+- **周边实物特写接随拍生图（复用 planner 通道，需 `[photo].enabled=true` 且绘图插件在线）**：
+  - `commit_trinket` 与 `commit_promise` 在周边摆件**真正上桌**（非盲袋未中/非桌面已有同款收抽屉）时，在 `state.recent` 事件 `meta` 里打 `photo_trinket`（周边 key）与 `stuff_talk_id`（对应说话队列 id）；非周边摆件不加该标记。
+  - `plugin.py` 的 `_photo_impulse` 在常规事件池之外，额外从 `stuff.recent_photo_trinkets(state, now)` 取最近 **60 分钟**内刚上桌的周边事件一起交给 `drawing_bridge.pick_photo_event`（新增对 `meta.photo_trinket` 识别，返回 `trinket:<key>` 场景标识；`build_prompt` 对 `trinket:` 前缀直接调 `trinket_photo_prompt` 返回 `(prompt, False)`）。
+  - 周边随拍走独立分支：固定 `is_selfie=False`（不受 `selfie_chance` 影响、不画她自己），`fact` 内嵌完整外观特写 prompt，`hint` 明确要求 planner 调绘图聊天工具 `draw` 时**直接以「画面特写描述」里的文字为准**、保留外观特征与配色材质、不要只写商品名或改造型；权重取 `max(threshold+0.08, 0.68)`，`ref_id` 记对应 `stuff_talk_id`。
+  - 防双发：`_maybe_speak` 合并随拍时同时认 `stuff` 且 `ref_id` 相同的原有说话冲动，把权重并入该随拍项；`_note_offered_impulse` 对带 `ref_id` 的随拍趋势先 `stuff.mark_talked` 销掉对应文字分享队列再记照片账本，确保一件事只递一条趋势。没开 `[photo].enabled` 或绘图插件不在线时，周边照常只走原有文字分享。
+
+### 测试
+
+- 新增 `tests/test_wardrobe.py`（季节与过渡月、三类夏冬覆盖、场景/收纳地/睡着换装边界、初次人不在收纳地补初始穿着而之后人在外不换、节假日教学日判定、校服换洗备用与 5 天冷却/周上限、大学不强制校服、零花钱扣款与 `danger` 拦截进心愿、衣服承诺匹配/否定/试探/心愿指代/混批同拆、穿着摘要与 `trend_texts`、新衣服分享校验、开关与位置约束、关 `[stuff].enabled` 停自购/扣款前防重/入柜失败退款回滚、关衣服礼物匹配不吞同句摆件、`allow_extra` 满柜全礼物不丢件）。
+- 新增 `tests/test_meal_unanswered.py`（等待期不提示、回复菜或委托后结束等待不提示、超时自选写入 `self_timeout` 偏好并经 `actual_dish` 绑定实际菜、不误标 `recommendation` meta、「已经点了xxx」模板逐字断言、关 `inject_hints` 与节流下 planner/replyer 仍注入、超时后晚回菜名不改菜不撤提示、满 10 分钟失效、异流不注入）；`test_meal_dialogue.py` 同步超时自选偏好断言。
+- 新增 `tests/test_config_tabs.py`（6 标签页标题与顺序、分组归属唯一、`shown` 与 `sections` 双向集合相等（含未来新配置节兜底进 tab）、86 个 `(原 TOML 节名, 字段名)` 对不重不漏、短说明与默认折叠、`world.major` 为 `type`/`ui_type` 双 select）；新增 `tests/test_sync_calendar.py`（7 个用例：配置默认 False、旗标关闭保持旧校历、9/1 周末顺延与 2026/2027 春节联动寒假及收心阶段、春节表外年份回退、保留年级切上下学期与寒假周次封顶/大学 grade=4 不压缩、日结跨季不升年级、引擎开关关闭/开启补算与热重载 `_sync_calendar_now` 保存语义）；扩展 `test_persona_start.py`（`"自动"` 专业语义、36 个专业均有专属课表、15 个新专业关键词映射）；`test_activity_rhythm.py` 版本断言升至 `"1.6.0"`。
+- 新增 `tests/test_trinket_merch.py`（7 个用例：原 26 款保持前序不变 + 13 角色 × 3 形态共 65 款池结构与唯一性、三形态 prompt 材质词与 `appearance` 嵌入、送礼交叉词精确到形态/带「的钥匙扣」匹配/「买个豆包吃」与否定句不误绑、上桌事件 `photo_trinket` 标记与普通摆件不打标及 60 分钟窗口过滤、`pick_photo_event`/`build_prompt` 的 `trinket:` 分支强制非自拍、`_photo_impulse` 在 `selfie_chance=100` 下仍非自拍且完整外观文字进入趋势、`_maybe_speak` 合并同 `ref_id` 说话冲动后单条递交且 `mark_talked` 销账与照片账本记一次）。全量 `pytest` **1100 passed**，`tools/verify-plugin.ps1 -PluginDir plugin/maibot-mai-student` 自检 **ALL GREEN**（宿主 Python 编译 113 个 py 文件、独立导入 12 模块、宿主真实 SDK 校验 `CONFIG_OK`、manifest `version=1.6.0`）；另实测宿主真实 SDK 环境 `build_config_schema()` 返回 6 页 tabs 与全部 86 个字段、`world.sync_calendar` 在该分组内且默认 `false`，36 个内置专业 `course_for` 抽样专业课占比均在约 57%–60% 区间。
+
 ## v1.5.0（2026-12-28）
 
 > 本版以 GitHub 已发布正式版 **v1.4.0**（tag 与 Release `v1.4.0 · 吃饭推荐修复-起床气` 均已发布，对应提交 `27a2cc8`）为基线，是 v1.4.0 的下一个版本。版本号与 `CONFIG_VERSION` 统一为 **1.5.0**，存档 `schema_version` 仍为 `1`。**配置只增不删**：`[voice]` 新增 2 个可选字段、新增 `[stuff]` 配置节（5 个可选字段，共 7 个新字段，旧 config.toml 自动补默认值），没有删除或改名任何旧字段。

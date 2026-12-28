@@ -152,7 +152,9 @@ def test_one_gentle_nudge_then_self_choice_at_five_minutes(monkeypatch):
     assert asyncio.run(plugin._service_meal_wait(box["now"])) is False
     assert md.pending(st) is None
     assert st.evolution[md.KEY]["last"]["outcome"] == "waited_five_minutes_self_choice"
-    assert md.preferred_for(st, NS(id="dinner"), day="2026-12-14") == ""
+    # 超时自选绑定日程自动生成的菜（来源 self_timeout，不是用户推荐），结算即消费
+    assert md.preferred_for(st, NS(id="dinner"), day="2026-12-14") == row["dish"]
+    assert md.preferred_source_for(st, NS(id="dinner"), day="2026-12-14") == "self_timeout"
 
 
 def test_actual_private_reply_becomes_next_meal_not_just_chat(monkeypatch):

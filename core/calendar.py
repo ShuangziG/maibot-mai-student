@@ -113,24 +113,89 @@ def _first_weekday_on_or_after(d: date, weekday: int) -> date:
     return d + timedelta(days=(weekday - d.weekday()) % 7)
 
 
+#: 学期与真实日期同步旗标：代码层默认 False（纯函数与旧规则保持原样），
+#: 由插件 / 引擎按 [world].sync_calendar 配置注入 True / False（配置默认 False）。
+_SYNC_CALENDAR = False
+
+
+def set_sync_calendar(enabled: bool) -> None:
+    global _SYNC_CALENDAR
+    _SYNC_CALENDAR = bool(enabled)
+
+
+def sync_calendar_enabled() -> bool:
+    return bool(_SYNC_CALENDAR)
+
+
+def sync_autumn_start(year: int) -> date:
+    """同步模式秋季开学：9 月 1 日（逢周六顺延到下周一，逢周日顺延到周一）。"""
+    d = date(int(year), 9, 1)
+    if d.weekday() == 5:
+        return d + timedelta(days=2)
+    if d.weekday() == 6:
+        return d + timedelta(days=1)
+    return d
+
+
+def sync_spring_start(year: int) -> date:
+    """同步模式春季开学：元宵节之后的第一个周一（春节表外回退 3 月第一个周一）。"""
+    y = int(year)
+    cny = lunar_new_year(y)
+    if cny is None:
+        return _first_weekday_on_or_after(date(y, 3, 1), 0)
+    lantern = cny + timedelta(days=14)
+    return _first_weekday_on_or_after(lantern + timedelta(days=1), 0)
+
+
+def winter_vacation_begin(year: int) -> date:
+    """寒假起始日：同步开启且春节表内为正月初一前 14 天；否则保持原 1 月 25 日。"""
+    y = int(year)
+    if _SYNC_CALENDAR:
+        cny = lunar_new_year(y)
+        if cny is not None:
+            return cny - timedelta(days=14)
+    return date(y, 1, 25)
+
+
+def _winter_vacation_span(year: int) -> tuple:
+    """寒假 [起, 止) 区间：同步模式下放到春季开学前一天，春节表外退回原固定区间。"""
+    y = int(year)
+    if _SYNC_CALENDAR and lunar_new_year(y) is not None:
+        return winter_vacation_begin(y), spring_start(y)
+    begin = date(y, 1, 25)
+    return begin, begin + timedelta(days=35)
+
+
 def autumn_start(year: int) -> date:
-    """秋季学期开学：9 月的第一个周一。"""
+    """秋季学期开学：同步模式为 9 月 1 日（周末顺延），否则为 9 月第一个周一。"""
+    if _SYNC_CALENDAR:
+        return sync_autumn_start(year)
     return _first_weekday_on_or_after(date(int(year), 9, 1), 0)
 
 
 def spring_start(year: int) -> date:
-    """春季学期开学：3 月的第一个周一。"""
+    """春季学期开学：同步模式跟寒假结束（元宵后首个周一），否则为 3 月第一个周一。"""
+    if _SYNC_CALENDAR:
+        return sync_spring_start(year)
     return _first_weekday_on_or_after(date(int(year), 3, 1), 0)
 
 
 def semester_start_for(d: date) -> date:
-    """该日期所属学期的第一个周一（合同签名）。
+    """该日期所属学期的起始日。
 
-    9 月及以后算当年秋季，1-2 月算上一年秋季，3-8 月算当年春季。
-    暑假/寒假尾巴会落在「所属学期起点 + 20 周」之外，is_school_day 会把它判成非教学日。
+    同步模式：秋季开学起属上学期，春季开学起属下学期；寒假期间仍归属上一秋季学期
+    （周次封顶在 20 周），春季开学日才切到下学期第 1 周。
+    关闭同步：9 月及以后算当年秋季，1-2 月算上一年秋季，3-8 月算当年春季。
     """
     if not isinstance(d, date):
         raise TypeError("semester_start_for 需要 date")
+    d = _as_date(d)
+    if _SYNC_CALENDAR:
+        if d >= autumn_start(d.year):
+            return autumn_start(d.year)
+        if d >= spring_start(d.year):
+            return spring_start(d.year)
+        return autumn_start(d.year - 1)
     if d.month >= 9:
         return autumn_start(d.year)
     if d.month <= 2:
@@ -169,12 +234,17 @@ def holiday_name(d: date) -> Optional[str]:
     d = _as_date(d)
     """这一天是什么假；不放假返回 None。"""
     for item in tuple(_FIXED_HOLIDAYS) + tuple(_VACATIONS):
+        is_winter = item["name"] == "寒假"
         for year in (d.year - 1, d.year):
-            try:
-                begin = date(year, int(item["month"]), int(item["day"]))
-            except ValueError:
-                continue
-            if begin <= d < begin + timedelta(days=int(item["days"])):
+            if is_winter and _SYNC_CALENDAR:
+                begin, end = _winter_vacation_span(year)
+            else:
+                try:
+                    begin = date(year, int(item["month"]), int(item["day"]))
+                except ValueError:
+                    continue
+                end = begin + timedelta(days=int(item["days"]))
+            if begin <= d < end:
                 return str(item["name"])
     return None
 
@@ -223,8 +293,11 @@ def holiday_phase(d: date) -> Optional[str]:
     """
     name = holiday_name(d)
     if name == "寒假":
-        begin = date(d.year, 1, 25)
-        end = begin + timedelta(days=35)
+        if _SYNC_CALENDAR:
+            begin, end = _winter_vacation_span(d.year)
+        else:
+            begin = date(d.year, 1, 25)
+            end = begin + timedelta(days=35)
         cny = lunar_new_year(d.year)
         if cny is not None:
             cny_start = cny - timedelta(days=1)
@@ -386,12 +459,78 @@ def semester_label(term: int, stage: str = "senior") -> str:
     return "%s%s" % (grade_label(st, (t + 1) // 2), TERM_LABEL.get(half, "上"))
 
 
-def advance_day(state: WorldState) -> List[str]:
+def sync_career_to_date(state: WorldState, today: date) -> bool:
+    """同步模式：保留当前学段与年级，把上/下学期、学期起点、周次和第几天对齐真实日期。
+
+    秋季（含随后的寒假）算上学期，春季开学起算下学期；寒假里周次封顶在 total_weeks，
+    不自动跨学年升年级。开关未开启时不改任何字段并返回 False。
+    """
+    if not _SYNC_CALENDAR:
+        return False
+    d = _as_date(today)
+    if not isinstance(d, date):
+        return False
+    from .stages import max_grade, normalize_stage, stage_of_state
+    career: Career = state.career
+    stage = normalize_stage(getattr(career, "stage", None) or stage_of_state(state))
+    max_g = max_grade(stage)
+    g = max(1, min(max_g, int(getattr(career, "grade", 1) or 1)))
+    start = semester_start_for(d)
+    half = 1 if start.month >= 7 else 2
+    term = min(max_g * 2, (g - 1) * 2 + half)
+    total = max(1, int(getattr(career, "total_weeks", 20) or SEMESTER_WEEKS))
+    offset = max(0, (d - start).days)
+    day_no = max(1, min(total * 7, offset + 1))
+    week_no = max(1, min(total, offset // 7 + 1))
+    changed = (int(career.term or 1) != term
+               or int(career.grade or 1) != g
+               or str(career.semester_start or "") != start.isoformat()
+               or int(career.week_no or 1) != week_no
+               or int(career.day_no or 1) != day_no)
+    career.stage = stage
+    career.grade = g
+    career.term = term
+    career.semester_start = start.isoformat()
+    career.week_no = week_no
+    career.day_no = day_no
+    return changed
+
+
+def _advance_day_synced(state: WorldState, day: Optional[date] = None) -> List[str]:
+    notes: List[str] = []
+    from .stages import normalize_stage, stage_of_state
+    career: Career = state.career
+    prev_term = int(career.term or 1)
+    prev_week = int(career.week_no or 1)
+    base_day = _as_date(day) if day is not None else career_date(state)
+    if not isinstance(base_day, date):
+        base_day = date.today()
+    nxt = base_day + timedelta(days=1)
+    sync_career_to_date(state, nxt)
+    stage = normalize_stage(getattr(career, "stage", None) or stage_of_state(state))
+    if int(career.term or 1) != prev_term:
+        notes.append("进入%s" % semester_label(career.term, stage))
+    elif int(career.week_no or 1) != prev_week:
+        notes.append("进入第 %d 周" % int(career.week_no))
+    name = exam_name(nxt, state)
+    if name:
+        notes.append("今天有%s" % name)
+    holiday = holiday_name(nxt)
+    if holiday:
+        notes.append("放假了：%s" % holiday)
+    if saturday_makeup(nxt, state):
+        notes.append("周六补课")
+    return notes
+
+
+def advance_day(state: WorldState, day: Optional[date] = None) -> List[str]:
     """推进一个自然日，返回今日的制度性提示（空列表＝无事）。
 
     只动 state.career：学期切换、周次、第几天。不碰 needs、不产事件——
-    那些属于引擎与仿真层。
+    那些属于引擎与仿真层。同步模式下 day 为刚结算的那一天（推进到其次日）。
     """
+    if _SYNC_CALENDAR:
+        return _advance_day_synced(state, day)
     notes: List[str] = []
     from .stages import max_grade, normalize_stage, stage_of_state
     career: Career = state.career
@@ -450,5 +589,6 @@ __all__ = [
     "next_school_day", "HOLIDAY_REST", "HOLIDAY_CNY", "HOLIDAY_WINDDOWN",
     "exam_dates", "is_exam_day", "exam_name", "next_exam",
     "days_until_exam", "exam_days_in_week", "stage_of", "career_date",
-    "semester_label", "advance_day",
+    "semester_label", "advance_day", "set_sync_calendar", "sync_calendar_enabled",
+    "sync_career_to_date", "winter_vacation_begin", "sync_autumn_start", "sync_spring_start",
 ]

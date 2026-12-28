@@ -14,7 +14,10 @@
   只记「她想要但没买」的心愿和趋势，绝不自动扣款下单。
 - 零食预绑身体 `food.FOODS` 里实测 `selectable=True` 的英文 key：身体 `log_meal` 对未知
   名称会整包拒收，中文模糊名还可能被解析成别的食材（如水/鸡蛋）。
-- 无外部 IP：摆件/小垃圾池只用通用萌物、文创与手作小物，不绑她未必看过的番剧角色。
+- 池子构成：基础 26 款通用萌物/文创小物（无外部 IP）+ 39 款「AI 周边小垃圾」
+  （12 个社区模型娘形象 + 麦麦吉祥物橘子萨卡班甲鱼，每个角色各出手办/吧唧/亚克力平面挂件 3 种）。
+  周边款只存文字外观描述 `appearance`（不打包任何原图），生图时经 `trinket_photo_prompt`
+  把外观与材质文字直接作为绘图提示文字递给随拍 planner 的 draw 工具。
 
 本模块纯逻辑，不直接 await 任何 RPC；身体投喂由插件侧执行成功后再调 commit_*。
 """
@@ -33,6 +36,7 @@ except ImportError:  # pragma: no cover - 单测以插件目录为根
 
 __all__ = [
     "LEDGER_KEY", "TRINKETS", "SNACKS", "TRINKET_BY_KEY", "SNACK_BY_KEY",
+    "MERCH_ROLES", "trinket_photo_prompt", "recent_photo_trinkets",
     "ledger", "pocket_of", "maintenance", "quote_purchase", "pay_for",
     "is_home_location", "desk_place_kind", "summary_text", "pending_talks", "mark_talked",
     "plan_eat", "commit_eat", "bridge_action",
@@ -65,6 +69,8 @@ class Trinket:
     keywords: Tuple[str, ...]
     price: float
     blind: bool = False
+    form: str = ""        # ""=普通小物；"手办"/"吧唧"/"亚克力挂件"=AI 周边形态
+    appearance: str = ""  # 角色外观文字梗概（纯文字，不打包原图；供生图直接引用）
 
 
 @dataclass(frozen=True)
@@ -82,8 +88,9 @@ class Snack:
     unit: str          # 包 / 瓶 / 盒
 
 
-# 26 个小垃圾/摆件：主力 6~15 元，无外部 IP；2 个盲盒盲袋类有小概率非心仪款。
-TRINKETS: Tuple[Trinket, ...] = (
+# 26 个基础小垃圾/摆件：主力 6~15 元，无外部 IP；2 个盲盒盲袋类有小概率非心仪款。
+# 注意顺序保持不动：既有测试与存档会用前 26 项下标/key 定位，新周边一律追加在后面。
+_BASE_TRINKETS: Tuple[Trinket, ...] = (
     Trinket("capybara_mokugyo", "卡皮巴拉小木鱼摆件", "小木鱼", ("卡皮巴拉", "木鱼"), 9.9),
     Trinket("fortune_mahjong", "发财小麻将牌摆件", "发财小麻将", ("麻将", "发财"), 6.5),
     Trinket("toast_squishy", "慢回弹小吐司捏捏", "吐司捏捏", ("吐司捏捏", "捏捏", "慢回弹"), 12.0),
@@ -136,8 +143,154 @@ SNACKS: Tuple[Snack, ...] = (
     Snack("probiotic_drink", "乳酸菌小饮料", "乳酸菌饮料", ("乳酸菌",), "Probiotic", "drink", 3.0, 1.0, False, 20, "瓶"),
 )
 
+# 39 款 AI 周边小垃圾：12 个模型娘（ZipZipPipe 社区原设外观锚点，纯文字描述）+ 麦麦吉祥物橘子萨卡班甲鱼，
+# 每个角色各出「手办 / 吧唧 / 亚克力挂件」3 款（共 13 × 3 = 39 款）。非盲盒，款式所见即所得。
+# 元组字段：(角色 slug, 展示短名 base, 名称前缀, 角色专属关键词, 外观文字描述, (手办价, 吧唧价, 亚克力挂件价))
+MERCH_ROLES: Tuple[Tuple[str, str, str, Tuple[str, ...], str, Tuple[float, float, float]], ...] = (
+    ("gpt", "GPT龙娘", "GPT龙娘（ChatGPT）",
+     ("GPT龙娘", "gpt龙娘", "GPT娘", "gpt娘", "ChatGPT娘", "chatgpt娘", "GPT", "gpt"),
+     "白发龙娘，头生白色龙角、背后一对白色半透明小翼，身后拖着白色龙尾，穿露肩白金色长裙，腰间有玫瑰形纹章",
+     (19.9, 6.9, 11.9)),
+    ("claude", "Claude娘", "Claude娘",
+     ("Claude娘", "claude娘", "Claude", "claude", "克劳德"),
+     "Claude 娘，橘红色长卷发，鬓边别着橙色小花与黑色缎带，穿米白、橘色和深棕拼接的长裙，怀里抱着一本小书",
+     (19.9, 6.9, 11.9)),
+    ("gemini", "Gemini猫娘", "Gemini猫娘",
+     ("Gemini猫娘", "gemini猫娘", "Gemini娘", "gemini娘", "Gemini", "gemini"),
+     "Gemini 猫娘，蓝紫渐变长卷发，长着猫耳和猫尾，眼睛一紫一金（异色瞳），穿深蓝色带星星装饰的短裙，身边飘着小彩星",
+     (19.9, 6.9, 11.9)),
+    ("deepseek", "鲸鱼娘", "DeepSeek鲸鱼娘",
+     ("鲸鱼娘", "DeepSeek娘", "deepseek娘", "DeepSeek", "deepseek", "蓝色大肥鱼", "大肥鱼"),
+     "DeepSeek 鲸鱼女仆娘（蓝色大肥鱼），蓝色渐变长发，头两侧有小鳍、头顶翘一根呆毛，穿深蓝女仆装配白色围裙（围裙上有小鲸鱼图案），身后拖着一条大鲸鱼尾",
+     (19.9, 6.9, 11.9)),
+    ("kimi", "Kimi娘", "Kimi娘（月之暗面）",
+     ("Kimi娘", "kimi娘", "Kimi", "kimi", "月之暗面娘"),
+     "Kimi 月之暗面娘，银白色长卷发，穿深蓝星空披风配黑白女仆长裙，头戴新月形蝴蝶结发饰，腰间挂着带字母 K 的小吊牌",
+     (19.9, 6.9, 11.9)),
+    ("qwen", "千问大小姐", "千问大小姐（Qwen）",
+     ("千问大小姐", "千问娘", "千问", "Qwen娘", "qwen娘", "Qwen", "qwen", "通义千问"),
+     "千问大小姐（通义千问娘），蓝紫色长卷发带侧边麻花辫，穿蓝白国风立领长裙，头戴带小花饰的深蓝色小礼帽，手持一柄折扇",
+     (20.9, 6.9, 12.9)),
+    ("glm", "GLM狐耳娘", "GLM狐耳女仆娘",
+     ("GLM狐耳娘", "glm狐耳娘", "GLM娘", "glm娘", "GLM", "glm", "智谱娘"),
+     "GLM 狐耳女仆娘，黑色长发，黑色狐耳和白尖黑狐尾，头戴印有字母 Z 的黑色蕾丝睡帽，穿黑白女仆裙",
+     (19.9, 6.9, 11.9)),
+    ("llama", "Llama羊驼娘", "Llama羊驼娘",
+     ("Llama羊驼娘", "llama羊驼娘", "Llama娘", "llama娘", "Llama", "llama", "羊驼娘"),
+     "Llama 羊驼娘，奶白色蓬松长卷发，长着毛茸茸的羊驼耳，穿米白色宽松连帽卫衣配白色长裙，胸前挂着无限符号形小挂饰，脚上穿羊驼造型小拖鞋",
+     (19.9, 6.9, 11.9)),
+    ("doubao", "豆包娘", "豆包娘",
+     ("豆包娘", "豆包周边"),  # 故意不放裸「豆包」二字，防止用户说「给你买个豆包吃」误绑成玩偶周边
+     "豆包娘，紫色单侧高马尾长发，穿蓝白拼色运动风短裙，胸前挂着小工牌，怀里抱着豆包吉祥物小玩偶，另一只手指尖托着一只蓝色小纸飞机",
+     (19.9, 6.9, 11.9)),
+    ("ernie", "文心一言娘", "文心一言娘",
+     ("文心一言娘", "文心一言", "文心娘", "ERNIE娘", "ernie娘", "ERNIE", "ernie"),
+     "文心一言娘，深蓝紫色长发、别着蓝色六边形徽记小发夹，穿白色蕾丝边长裙配蓝色披肩斗篷、胸前系蓝蝴蝶结，白袜配印蓝色标的蓝白拖鞋，坐在轮椅上，轮椅旁立着挂蓝色药液袋的输液架、架旁带小型监护屏幕，怀里抱着一摞贴蓝书签的厚书，脚边地上还堆着几摞厚书和一本摊开的书",
+     (19.9, 6.9, 11.9)),
+    ("grok", "Grok娘", "Grok娘",
+     ("Grok娘", "grok娘", "Grok", "grok"),
+     "Grok 娘，金色双马尾长发，穿黑色哥特风长裙配深红裙摆内衬，头戴黑色小恶魔翼发饰，肩上扛着一把黑金配色的 X 形双刃小斧",
+     (20.9, 6.9, 12.9)),
+    ("minimax", "MiniMax娘", "MiniMax娘",
+     ("MiniMax娘", "minimax娘", "MiniMax", "minimax", "海螺娘"),
+     "MiniMax 娘，橙粉色短发，头戴白色贝雷帽，穿米白小外套配卡其色格纹裙，手托一枚小海螺，斜挎小包上插着小场记板，腰间挂着迷你录音麦",
+     (19.9, 6.9, 11.9)),
+    ("orange_fish", "萨卡班甲鱼", "橘子萨卡班甲鱼",
+     ("橘子萨卡班甲鱼", "萨卡班甲鱼", "橘子鱼", "麦麦吉祥物", "橘子甲鱼"),
+     "橘子萨卡班甲鱼（麦麦吉祥物），橘色圆滚滚的斜切椭圆小鱼，下半截是圆鼓鼓的白色肚皮，两只呆萌圆眼（白眼圈黑瞳仁），嘴是一个小小的黑色三角形，头顶一根绿柄上长着两片亮绿色小叶芽",
+     (18.9, 6.5, 10.9)),
+)
+
+# 每种周边形态：(form 标签, key 后缀, short 拼接后缀, name 拼接后缀, 价格下标, 交叉关键词后缀)
+_MERCH_FORMS: Tuple[Tuple[str, str, str, str, int, Tuple[str, ...]], ...] = (
+    ("手办", "figurine", "手办", "Q版手办", 0, ("手办", "的手办", "Q版手办")),
+    ("吧唧", "badge", "吧唧", "马口铁吧唧（徽章）", 1, ("吧唧", "的吧唧", "徽章", "的徽章")),
+    ("亚克力挂件", "acrylic", "亚克力挂件", "亚克力平面挂件（钥匙扣）", 2,
+     ("亚克力挂件", "的亚克力挂件", "亚克力", "的亚克力", "挂件", "的挂件", "钥匙扣", "的钥匙扣")),
+)
+
+
+def _build_merch_trinkets() -> Tuple[Trinket, ...]:
+    out: List[Trinket] = []
+    for slug, short_base, label, aliases, appearance, prices in MERCH_ROLES:
+        for form, fkey, sh_suf, nm_suf, pi, cross_sufs in _MERCH_FORMS:
+            short = short_base + sh_suf
+            name = label + nm_suf
+            # 交叉关键词（如「千问的吧唧」「鲸鱼娘手办」「萨卡班甲鱼的挂件」）比裸角色名更长，
+            # 送礼匹配按最长词优先，确保说「千问的吧唧」时命中吧唧而不是排在前面的手办。
+            kws: List[str] = list(aliases)
+            for a in aliases:
+                for s in cross_sufs:
+                    w = a + s
+                    if w not in kws:
+                        kws.append(w)
+            out.append(Trinket(
+                "merch_%s_%s" % (slug, fkey), name, short, tuple(kws),
+                float(prices[pi]), False, form, appearance,
+            ))
+    return tuple(out)
+
+
+TRINKETS: Tuple[Trinket, ...] = _BASE_TRINKETS + _build_merch_trinkets()
+
 TRINKET_BY_KEY: Dict[str, Trinket] = {t.key: t for t in TRINKETS}
 SNACK_BY_KEY: Dict[str, Snack] = {s.key: s for s in SNACKS}
+
+
+def trinket_photo_prompt(item: Any) -> str:
+    """把一件摆件/周边转成可直接给绘图模型（draw prompt）使用的纯文字外观与材质描述。
+
+    只依赖内置 `appearance` 文字描述，不引用也不打包任何图片文件。
+    """
+    spec = TRINKET_BY_KEY.get(item) if isinstance(item, str) else item
+    if spec is None:
+        return ""
+    look = str(getattr(spec, "appearance", "") or getattr(spec, "name", "") or "").strip()
+    if not look:
+        return ""
+    form = str(getattr(spec, "form", "") or "").strip()
+    if form == "吧唧":
+        return ("一枚直径58mm的圆形马口铁吧唧徽章特写，金属包边与微反光镀层质感，摆在书桌角的小展示架上，"
+                "吧唧上的Q版柄图是：%s。柔和室内自然光，近景特写清晰，背景虚化，无水印或多余文字标签" % look)
+    if form == "亚克力挂件":
+        return ("一枚双面夹层亚克力平面挂件（钥匙扣）特写，配银色小珠链，透明亚克力边缘按图案轮廓切割、微微透光反光，"
+                "挂在书桌台灯边或小挂钩上，亚克力里印的Q版图案是：%s。自然光下通透有质感，近景特写，背景虚化，无水印或多余文字标签" % look)
+    return ("桌面一角的小手办特写：%s。Q版PVC涂装小手办，造型圆润可爱、做工精致，立在圆形小底座上摆在木质书桌角，"
+            "柔和自然光，近景清晰，背景虚化，无水印或多余文字标签" % look)
+
+
+def recent_photo_trinkets(state: Any, now: datetime,
+                          max_age_min: float = 60.0) -> List[Dict[str, Any]]:
+    """返回最近刚摆上书桌、带 `photo_trinket` 标记的周边事件（新在前），供随拍挑画面使用。
+
+    只从 `state.recent` 读（不自行生成事件），默认 60 分钟内有效：她刚摆上书桌就想拍，
+    放太久翻篇后不硬凑一张随拍。
+    """
+    out: List[Dict[str, Any]] = []
+    try:
+        rows = list(getattr(state, "recent", None) or [])
+        now_ts = now.timestamp()
+    except Exception:  # noqa: BLE001
+        return out
+    for row in reversed(rows):
+        if not isinstance(row, dict):
+            continue
+        meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+        tkey = str(meta.get("photo_trinket") or "").strip()
+        if not tkey or tkey not in TRINKET_BY_KEY:
+            continue
+        text = str(row.get("text") or "").strip()
+        at_s = str(row.get("at") or "").strip()
+        try:
+            at_ts = datetime.fromisoformat(at_s).timestamp()
+            age_min = (now_ts - at_ts) / 60.0
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if age_min > max_age_min or age_min < -5.0:
+            continue
+        out.append({"key": tkey, "text": text or str(TRINKET_BY_KEY[tkey].short),
+                    "at": at_s, "talk_id": str(meta.get("stuff_talk_id") or "")})
+    return out
 
 
 # ---------------------------------------------------------------- 小工具
@@ -367,6 +520,14 @@ def pay_for(state: Any, quote: Dict[str, Any]) -> None:
         return
     box["pocket"] = round(max(0.0, pocket_of(state) - float(quote.get("use_pocket") or 0.0)), 2)
     _set_meal_money(state, _money(state) - float(quote.get("use_meal") or 0.0))
+
+
+def refund_for(state: Any, quote: Dict[str, Any]) -> None:
+    """把 pay_for 刚扣的两笔钱原额退回（扣款后入柜失败等异常兜底，避免吞钱）。"""
+    box = ledger(state, create=False)
+    if box is not None:
+        box["pocket"] = round(pocket_of(state) + float(quote.get("use_pocket") or 0.0), 2)
+    _set_meal_money(state, _money(state) + float(quote.get("use_meal") or 0.0))
 
 
 def pocket_label(state: Any, now: datetime) -> str:
@@ -621,8 +782,11 @@ def commit_trinket(state: Any, item: Trinket, now: datetime, rng: Any, *,
         res = _place_on_desk(state, item, now, source="self", source_label="自己买的")
         placed = bool(res.get("placed"))
         if placed:
-            fact = "刚%s拆了个新到的%s，摆在书桌角落了，看着心情挺好" % (in_spot, item.short)
+            place_verb = "挂在书桌边上了" if item.form == "亚克力挂件" else "摆在书桌角落了"
+            fact = "刚%s拆了个新到的%s，%s，看着心情挺好" % (in_spot, item.short, place_verb)
             event_text = "%s把新买的%s摆上书桌角落了" % (in_spot, item.short)
+            if item.form == "亚克力挂件":
+                event_text = "%s把新买的%s挂在书桌边了" % (in_spot, item.short)
             if res.get("evicted_name"):
                 event_text += "，把原来的%s收进了抽屉" % res["evicted_name"]
             valence = 0.35
@@ -653,7 +817,11 @@ def commit_trinket(state: Any, item: Trinket, now: datetime, rng: Any, *,
     _queue_talk(state, now, tid, fact[:60],
                 "买了个喜欢的小东西或拆了个小玩意，想跟你随口说一声",
                 0.76 if placed else 0.62)
-    _push_event(state, now, event_text, valence, 1.2, {"trinket_key": item.key})
+    ev_meta: Dict[str, Any] = {"trinket_key": item.key}
+    if placed and item.form and item.appearance:
+        ev_meta["photo_trinket"] = item.key
+        ev_meta["stuff_talk_id"] = tid
+    _push_event(state, now, event_text, valence, 1.2, ev_meta)
     return {"placed": placed, "blind_miss": blind_miss, "talk_id": tid}
 
 
@@ -1023,10 +1191,20 @@ _PAST_PROMISE_RE = re.compile(
 _RECEIVED_HINTS = ("收到了", "收到没", "还喜欢", "还在用", "用完了")
 
 
-def match_gift_promise(text: str, state: Any) -> Optional[Dict[str, Any]]:
+def _wardrobe_pool():
+    """延迟导入衣柜池，避免 wardrobe -> stuff 的模块级循环引用。"""
+    try:
+        from . import wardrobe as _w
+    except ImportError:  # pragma: no cover - 单测以插件目录为根
+        from sim import wardrobe as _w
+    return _w
+
+
+def match_gift_promise(text: str, state: Any, *, allow_clothes: bool = True) -> Optional[Dict[str, Any]]:
     """本地规则识别「我答应给她买某个东西」：否定/疑问/过去已买句不绑，返回池内条目。
 
-    只认内置摆件和零食品类池（外加她 wants 心愿单里的物品）。
+    只认内置摆件、零食品类池、衣柜衣物池（外加她 wants 心愿单里的物品）。
+    `allow_clothes=False` 时直接排除衣物池（含衣物心愿与指代），不会把同句里的摆件/零食也带丢。
     先匹配她的近期心愿 `wants`，再匹配全池关键词，最后处理「就给你买那个吧」这类指代。
     """
     t = re.sub(r"\s+", "", str(text or ""))
@@ -1041,12 +1219,15 @@ def match_gift_promise(text: str, state: Any) -> Optional[Dict[str, Any]]:
     if _PAST_PROMISE_RE.search(t) or any(h in t for h in _RECEIVED_HINTS):
         return None
 
+    wmod = _wardrobe_pool()
     box = ledger(state, create=False)
     wants = list(box.get("wants") or []) if box else []
 
     def _match_by_keys(keys: Sequence[str]) -> Optional[Dict[str, Any]]:
         best: Optional[Tuple[int, Dict[str, Any]]] = None
         for k in keys:
+            if not allow_clothes and k.startswith("cl:"):
+                continue
             if k.startswith("tr:"):
                 spec = TRINKET_BY_KEY.get(k[3:])
                 if not spec:
@@ -1059,6 +1240,12 @@ def match_gift_promise(text: str, state: Any) -> Optional[Dict[str, Any]]:
                     continue
                 words = list(spec.keywords) + [spec.short, spec.name]
                 kind, price = "snack", spec.price
+            elif k.startswith("cl:"):
+                spec = wmod.CLOTH_BY_KEY.get(k[3:])
+                if not spec:
+                    continue
+                words = list(spec.keywords) + [spec.short, spec.name]
+                kind, price = "clothes", spec.price
             else:
                 continue
             for w in words:
@@ -1073,14 +1260,16 @@ def match_gift_promise(text: str, state: Any) -> Optional[Dict[str, Any]]:
     # 1) 她心愿单里的东西优先（用户最可能回应她刚念叨过的东西）
     want_keys = []
     for w in wants:
-        prefix = "tr:" if str(w.get("kind")) == "trinket" else "sn:"
+        prefix = {"trinket": "tr:", "clothes": "cl:"}.get(str(w.get("kind")), "sn:")
         want_keys.append(prefix + str(w.get("key")))
     hit = _match_by_keys(want_keys)
     if hit:
         return hit
 
     # 2) 全池具体关键词匹配
-    all_keys = ["tr:" + t_.key for t_ in TRINKETS] + ["sn:" + s_.key for s_ in SNACKS]
+    all_keys = (["tr:" + t_.key for t_ in TRINKETS]
+                + ["sn:" + s_.key for s_ in SNACKS]
+                + ["cl:" + c.key for c in wmod.CLOTHES])
     hit = _match_by_keys(all_keys)
     if hit:
         return hit
@@ -1089,7 +1278,11 @@ def match_gift_promise(text: str, state: Any) -> Optional[Dict[str, Any]]:
     if wants and any(r in t for r in _REF_WORDS):
         w = wants[0]
         k = str(w.get("key") or "")
-        if str(w.get("kind")) == "trinket" and k in TRINKET_BY_KEY:
+        kind = str(w.get("kind") or "")
+        if kind == "clothes" and allow_clothes and k in wmod.CLOTH_BY_KEY:
+            sp = wmod.CLOTH_BY_KEY[k]
+            return {"kind": "clothes", "key": sp.key, "name": sp.name, "short": sp.short, "price": sp.price}
+        if kind == "trinket" and k in TRINKET_BY_KEY:
             sp = TRINKET_BY_KEY[k]
             return {"kind": "trinket", "key": sp.key, "name": sp.name, "short": sp.short, "price": sp.price}
         if k in SNACK_BY_KEY:
@@ -1170,12 +1363,14 @@ def commit_promise(state: Any, promise: Dict[str, Any], now: datetime, rng: Any,
     name = str(promise.get("name") or "")
     short = str(promise.get("short") or name)
     in_spot = _in_spot(place_label)
+    placed_desk = False
 
     if kind == "trinket":
         spec = TRINKET_BY_KEY.get(str(promise.get("key") or ""))
         if spec is None:
             return False
         res = _place_on_desk(state, spec, now, source="user_gift", source_label="你答应给我买的")
+        placed_desk = bool(res.get("placed"))
         if res.get("placed"):
             fact = "收到了你答应给我买的%s，已经拆开摆在书桌上了，特别显眼" % short
             ev_txt = "%s拆开了你给她买的%s，摆上了书桌" % (in_spot, short)
@@ -1194,6 +1389,15 @@ def commit_promise(state: Any, promise: Dict[str, Any], now: datetime, rng: Any,
             fact = "收到了你答应给我买的%s，桌上已经有同款了，先小心收在抽屉里啦" % short
             ev_txt = "%s收到了你给她买的%s，收进了抽屉" % (in_spot, short)
             valence = 0.5
+    elif kind == "clothes":
+        wmod = _wardrobe_pool()
+        spec = wmod.CLOTH_BY_KEY.get(str(promise.get("key") or ""))
+        if spec is None:
+            return False
+        ok, fact, ev_txt = wmod.commit_gift(state, spec, now, place_label=place_label)
+        if not ok:
+            return False
+        valence = 0.65
     else:
         spec = SNACK_BY_KEY.get(str(promise.get("key") or ""))
         if spec is None:
@@ -1208,7 +1412,13 @@ def commit_promise(state: Any, promise: Dict[str, Any], now: datetime, rng: Any,
     needs.mood = max(0.0, min(1.0, float(getattr(needs, "mood", 0.5)) + 0.08))
     tid = "done_g_" + _next_id(box)
     _queue_talk(state, now, tid, fact[:88], "收到了你答应给她买的东西，想认真跟你说一声收到", 0.86)
-    _push_event(state, now, ev_txt, valence, 1.4, {"user_gift": True})
+    ev_meta: Dict[str, Any] = {"user_gift": True}
+    if kind == "trinket":
+        ev_meta["trinket_key"] = spec.key
+        if spec.form and spec.appearance and placed_desk:
+            ev_meta["photo_trinket"] = spec.key
+            ev_meta["stuff_talk_id"] = tid
+    _push_event(state, now, ev_txt, valence, 1.4, ev_meta)
     return True
 
 

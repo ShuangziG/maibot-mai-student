@@ -48,6 +48,56 @@ def apply(profile, **over):
 
 # ------------------------------------------------------------ 学段、专业
 
+def test_major_auto_option_behaves_like_blank_and_explicit_wins():
+    current = person('我在读大学，学软件工程。', major='软件工程', major_status='current')
+    _, r1 = apply(current, stage='college', major='自动')
+    assert r1['major'] == '软件工程'
+    _, r2 = apply(person('我在读大学。'), stage='college', major='自动')
+    assert r2['major'] in stages.MAJORS
+    _, r3 = apply(person('我在读大学。'), stage='college', major='音乐学')
+    assert r3['major'] == '音乐学'
+
+
+def test_all_builtin_majors_have_dedicated_course_pools():
+    from datetime import date, timedelta
+    from sim import campus_runtime as cr
+
+    pools = cr._MAJOR_COURSES
+    assert set(stages.MAJORS) <= set(pools)
+    for m in stages.MAJORS:
+        assert len(pools[m]) >= 6, m
+
+    slot = SimpleNamespace(id='period_1', kind=cr.clock.KIND_CLASS, period=1)
+    for m in ('音乐学', '天文学'):
+        st = WorldState()
+        st.career.stage = st.meta.stage = 'college'
+        st.career.major = st.meta.major = m
+        seen = {cr.course_for(st, slot, stage='college', day=date(2026, 9, 1) + timedelta(days=i))
+                for i in range(60)}
+        assert seen & set(pools[m]), (m, seen)
+
+
+@pytest.mark.parametrize('text, expected', [
+    ('在电气工程学院读电气工程及其自动化', '电气工程及其自动化'),
+    ('学土木工程，天天画结构图', '土木工程'),
+    ('学自动控制，专业是自动化', '自动化'),
+    ('做大数据分析方向的数据科学与大数据技术', '数据科学与大数据技术'),
+    ('喜欢量子力学和物理学', '物理学'),
+    ('在生物科学系养细胞', '生物科学'),
+    ('读历史系的历史学', '历史学'),
+    ('喜欢西方哲学史', '哲学'),
+    ('日语系在读，准备考N1', '日语'),
+    ('读教育学以后想当老师', '教育学'),
+    ('学工商管理专业', '工商管理'),
+    ('在中医药大学读中医学', '中医学'),
+    ('数字媒体艺术专业做游戏UI', '数字媒体艺术'),
+    ('环境工程专业做污水处理', '环境工程'),
+    ('读统计学，天天跟概率统计打交道', '统计学'),
+])
+def test_expanded_major_keywords_hit_expected_major(text, expected):
+    assert stages.major_for(42, 'college', 1, text) == expected
+
+
 def test_explicit_stage_wins_and_grade_clamps():
     profile = person('我今年读初二。')
     st, result = apply(profile, stage='college', grade=9, major='软件工程')

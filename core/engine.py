@@ -539,7 +539,7 @@ class Engine:
             self._result.notes.append("解锁标签：%s" % tag)
 
         # 日历推进（学期切换/周次/考试提示都在 calendar 里）
-        self._result.notes.extend(calendar_mod.advance_day(self.state))
+        self._result.notes.extend(calendar_mod.advance_day(self.state, day))
 
     def _targets(self) -> Dict[str, float]:
         """由慢变量推导的情绪/专注目标值。有界是结构保证的，不靠夹紧兜底。"""
@@ -720,12 +720,19 @@ class Engine:
 
     # ------------------------------------------------------------ 对外接口
 
+    def _sync_calendar_from_cfg(self) -> bool:
+        """按 [world].sync_calendar 更新校历模块运行时旗标（默认 False 保持原规则）。"""
+        enabled = bool(_cfg_branch(self.cfg, "world", "sync_calendar", False))
+        calendar_mod.set_sync_calendar(enabled)
+        return enabled
+
     def catch_up(self, now: Optional[datetime] = None, origin: str = "catch_up", hold: Optional[Any] = None) -> TickResult:
         """从 state.meta.last_tick 幂等推进到 now（合同签名）。
 
         幂等：连续调两次，第二次 slots_done == 0 且不产事件。
         """
         now = _naive(now)
+        sync_on = self._sync_calendar_from_cfg()
         self._result = TickResult()
         self._now_cache = now
         self._deferred_meal: Optional[Dict[str, Any]] = None
@@ -746,6 +753,8 @@ class Engine:
                 last = now
 
         if now <= last:
+            if sync_on:
+                calendar_mod.sync_career_to_date(self.state, now.date())
             self._result.notes.append("时间未推进（last_tick=%s）" % _iso(last))
             return self._result
 
@@ -759,6 +768,8 @@ class Engine:
 
         if self._deferred_meal is not None:
             # 停在开饭时刻：这一段还没结算，等对方回个推荐或到点自己决定。
+            if sync_on:
+                calendar_mod.sync_career_to_date(self.state, now.date())
             self.state.meta.origin = origin
             if self._result.events:
                 try:
@@ -766,6 +777,8 @@ class Engine:
                 except Exception as exc:  # noqa: BLE001
                     self._result.notes.append("钩子 on_writeback 出错：%s" % exc)
             return self._result
+        if sync_on:
+            calendar_mod.sync_career_to_date(self.state, now.date())
         self.state.meta.last_tick = _iso(now)
         self.state.meta.origin = origin
         if self._result.events:
@@ -778,6 +791,8 @@ class Engine:
     def settlement(self, now: Optional[datetime] = None) -> TickResult:
         """只结算到当前时刻，不追平历史（WebUI 的「立即结算一次」）。"""
         now = _naive(now)
+        if self._sync_calendar_from_cfg():
+            calendar_mod.sync_career_to_date(self.state, now.date())
         self._result = TickResult()
         self._now_cache = now
         last = self._last_tick() or now
@@ -796,6 +811,9 @@ class Engine:
 
     def _ensure_career(self, today: date) -> None:
         """把 career 对齐到真实日期（首次运行/跨学期读档时用）。"""
+        if self._sync_calendar_from_cfg():
+            calendar_mod.sync_career_to_date(self.state, today)
+            return
         career = self.state.career
         start = _parse_iso(career.semester_start)
         start_date = start.date() if start else calendar_mod.semester_start_for(today)

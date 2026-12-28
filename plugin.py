@@ -32,6 +32,7 @@ from .core import stages as stages_mod
 from .core.online_search import OnlineSearchClient, OnlineSearchConfig
 from .core.persona_bridge import PersonaProfile, read_persona
 from .core import persona_start
+from .core import calendar as calendar_mod
 from .core.writing_craft import WRITING_GUIDE
 from .core.llm_usage import UsageLedger
 from .core.models import LifeEvent, WorldState
@@ -49,6 +50,7 @@ from .voice import greeting as greeting_mod
 from .sim import meal_dialogue as meal_dialogue_mod
 from .sim import money_flow as money_flow_mod
 from .sim import stuff as stuff_mod
+from .sim import wardrobe as wardrobe_mod
 
 log = logging.getLogger(__name__)
 
@@ -111,6 +113,118 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         # 模型实际用量旁路账本。只记录调用元数据与宿主回传 usage，不含提示词或密钥。
         self._usage: Optional[UsageLedger] = None
 
+    # ------------------------------------------------------------ WebUI 配置分页（麦织同款原生 tabs）
+    _CONFIG_TABS = (
+        ("basic", "基础设定", ("world",)),
+        ("rhythm_sleep", "作息与睡觉", ("rhythm", "wake")),
+        ("talk", "主动说话与要钱", ("voice_basic", "voice_greet_meal", "voice_money", "voice_channel")),
+        ("desk_wardrobe", "小书桌与衣柜", ("stuff", "wardrobe")),
+        ("link", "联动与扩展", ("body", "photo", "online_basic", "online_external")),
+        ("advanced", "模型与高级", ("llm", "engine", "plugin")),
+    )
+    #: (分组 key, 原配置节 source, 标题, 短说明, 字段名元组或 None=全部字段, 默认折叠)
+    _CONFIG_GROUPS = (
+        ("world", "world", "世界设定（开局）", "学段、年级、难度与名字在开局时定；中途改难度会按规则重算校历。", None, False),
+        ("rhythm", "rhythm", "作息与自由时间", "几点睡、几点起和在家节奏；这里填的是默认基线与边界，模型会在边界内决定。", None, False),
+        ("wake", "wake", "被消息吵醒", "睡着时收到指定私聊消息短暂醒来，安静到点后自动睡回去。", None, False),
+        ("voice_basic", "voice", "主动开口与节奏", "控制她主动找你的频率、时段和免打扰；说话额度按天计算。",
+         ("proactive_enabled", "daily_limit", "adaptive_rhythm", "start_hour", "end_hour", "quiet_in_class", "share_threshold", "min_gap_minutes"), False),
+        ("voice_greet_meal", "voice", "早晚安与外食问她吃什么", "道早安/晚安的窗口与开关，以及去校外吃时问你要吃什么。",
+         ("greeting_enabled", "greeting_window_minutes", "meal_ask_enabled", "meal_ask_chance"), False),
+        ("voice_money", "voice", "要钱与收转账", "缺钱开口的阈值与间隔，以及收到你的转账后入账。",
+         ("money_ask_enabled", "money_ask_threshold", "money_ask_cooldown_hours", "money_gift_enabled"), False),
+        ("voice_channel", "voice", "说话对象与提示注入", "只跟指定 QQ 说话、由 planner 触发开口，以及现状注入节流。",
+         ("auto_stream", "target_qq", "planner_trigger", "inject_hints", "hint_interval_minutes"), False),
+        ("stuff", "stuff", "小书桌、零食与零花钱", "桌角摆件、抽屉零食和零花钱账本；送礼绑定只认指定 QQ 的私聊。", None, False),
+        ("wardrobe", "wardrobe", "小衣柜（校服/常服/睡衣）", "三类衣服分夏冬；送礼收衣需要小书桌总开关和礼物开关一起开着。", None, False),
+        ("body", "body", "麦麦身体联动", "与身体插件交换饥饿、作息、情绪等状态。", None, False),
+        ("photo", "photo", "拍照发图（联动绘图）", "把随拍想法递给 planner，由 planner 调绘图插件画图并配话。", None, False),
+        ("online_basic", "online", "联网资料补充", "默认走宿主搜索补一点语境资料；资料只是参考，不当亲历事实。",
+         ("enabled", "use_host_tools", "use_installed_plugins", "timeout_seconds", "cache_ttl_minutes", "max_results"), False),
+        ("online_external", "online", "外部接口（进阶）", "只有宿主搜索没命中且自己填了兼容接口时才用；平时不用管。",
+         ("external_enabled", "api_base", "api_key", "api_key_env", "model"), True),
+        ("llm", "llm", "LLM 与丰富模式", "模型任务分配、每日调用上限与 Token 单价估算。", None, False),
+        ("engine", "engine", "时间推进", "后台推进节拍与离线补算上限，通常保持默认即可。", None, True),
+        ("plugin", "plugin", "插件信息", "配置结构版本号随插件自动维护，不用手动改。", None, True),
+    )
+
+    @classmethod
+    def build_config_schema(cls, **kwargs: Any) -> Dict[str, Any]:
+        """生成标签页分页配置 Schema；分组只改展示，section["name"] 仍是原 TOML 节名。"""
+        schema = super().build_config_schema(**kwargs)
+        # 专业下拉保持底层 str（旧配置里手填的表外专业仍能正常通过校验，不触发 config_error），
+        # 仅把 Schema 展示改成 select：「自动」+ 36 个内置专业（自动与空串同义，内部按人设/种子分配）。
+        world_fields = schema.get("sections", {}).get("world", {}).get("fields", {})
+        if isinstance(world_fields.get("major"), dict):
+            world_fields["major"] = {
+                **world_fields["major"],
+                "type": "select",
+                "ui_type": "select",
+                "choices": ["自动", *stages_mod.MAJORS],
+                "default": "自动",
+                "placeholder": "自动（按人设或世界种子分配）",
+            }
+        return cls._apply_config_tabs(schema)
+
+    @classmethod
+    def _apply_config_tabs(cls, schema: Dict[str, Any]) -> Dict[str, Any]:
+        if not isinstance(schema, dict) or not isinstance(schema.get("sections"), dict) or not schema["sections"]:
+            return schema
+        original = schema["sections"]
+        built: Dict[str, Dict[str, Any]] = {}
+        used_by_src: Dict[str, List[str]] = {}
+
+        def _take(src: str, names: Any) -> Dict[str, Any]:
+            fields_src = original[src]["fields"]
+            already = used_by_src.setdefault(src, [])
+            picked = ([k for k in fields_src if k not in already] if names is None
+                      else [k for k in names if k in fields_src and k not in already])
+            already.extend(picked)
+            return {name: {**fields_src[name], "order": idx} for idx, name in enumerate(picked)}
+
+        for key, src, title, desc, names, collapsed in cls._CONFIG_GROUPS:
+            if src not in original or not isinstance(original[src].get("fields"), dict):
+                continue
+            fields = _take(src, names)
+            if not fields:
+                continue
+            built[key] = {
+                **original[src], "name": src, "title": title, "description": desc,
+                "fields": fields, "collapsed": bool(collapsed), "order": len(built),
+            }
+
+        # 兜底：以后新加的字段/新配置节没进分组表时自动收进页内，绝不在设置界面里弄丢
+        extra_keys: List[str] = []
+        for src, sec in original.items():
+            src_groups = [k for k, v in built.items() if v.get("name") == src]
+            rest = [k for k in sec["fields"] if k not in used_by_src.get(src, [])]
+            if not src_groups:
+                key = src if src not in built else (src + "_full")
+                built[key] = {**sec, "name": src, "order": len(built)}
+                extra_keys.append(key)
+            elif rest:
+                fmap = built[src_groups[0]]["fields"]
+                for k in rest:
+                    fmap[k] = {**sec["fields"][k], "order": len(fmap)}
+
+        tabs: List[Dict[str, Any]] = []
+        for order, (tid, title, keys) in enumerate(cls._CONFIG_TABS):
+            skeys = [k for k in keys if k in built]
+            if skeys:
+                tabs.append({"id": tid, "title": title, "sections": skeys, "order": order})
+        # leftover_keys 必须包含上面未分进任何 tab 的新配置节（extra_keys），不能把它们预先算作已分配
+        referenced = {skey for t in tabs for skey in t["sections"]}
+        leftover_keys = [k for k in built if k not in referenced]
+        if leftover_keys:
+            if tabs:
+                tabs[-1]["sections"].extend(leftover_keys)
+            else:
+                tabs.append({"id": "other", "title": "其他设置", "sections": leftover_keys, "order": 99})
+
+        schema["sections"] = built
+        schema["layout"] = {"type": "tabs", "tabs": tabs}
+        return schema
+
     # ------------------------------------------------------------ 生命周期
 
     async def on_load(self) -> None:
@@ -154,6 +268,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         self._photo_probe_done = False
         self._photo_probe_ok = False
         self._photo_probe_at = 0.0
+        self._sync_calendar_now(save=True)
         log.info("配置已更新（scope=%s version=%s）", scope, version)
 
     async def _refresh_persona(self) -> None:
@@ -268,6 +383,31 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         # 联动状态一变（接上/掉线）就刷新诊断文件，方便从 data_dir 直接看真值
         self.world.on_link_change = self._write_link_status
         self.world.ensure_roster()
+        self._sync_calendar_now(save=True)
+
+    def _sync_calendar_now(self, save: bool = False) -> bool:
+        """把 [world].sync_calendar 应用到校历模块；开启时保留当前学段年级对齐真实日期。
+
+        配置热重载时同步刷新 world/engine 持有的 cfg 引用（宿主只替换 self.config）。
+        """
+        enabled = bool(getattr(getattr(self.config, "world", None), "sync_calendar", False))
+        calendar_mod.set_sync_calendar(enabled)
+        changed = False
+        if self.world is not None:
+            self.world.cfg = self.config
+            engine = getattr(self.world, "engine", None)
+            if engine is not None:
+                engine.cfg = self.config
+            if enabled:
+                changed = calendar_mod.sync_career_to_date(self.world.state, datetime.now().date())
+                if changed and engine is not None:
+                    try:
+                        engine._week_cache.clear()
+                    except Exception:  # noqa: BLE001
+                        pass
+            if save and changed:
+                self._save()
+        return changed
 
     async def reset_world(self, seed: int = 0) -> Dict[str, Any]:
         """重开一局：旧存档进 archive/，用新种子从零生成。
@@ -290,6 +430,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         self.world = SimWorld(state, bridge=self.bridge, cfg=self.config)
         self.world.on_link_change = self._write_link_status
         self.world.ensure_roster()
+        self._sync_calendar_now(save=False)
         self.last_tick_result = None
         self._pending_trend = None
         self._last_attempt_at = 0.0
@@ -328,6 +469,12 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         else:
             # 没有指定学期起始日：取本周一，之后由 calendar 按真实日期滚动
             st.career.semester_start = (now.date() - timedelta(days=now.weekday())).isoformat()
+        # 开启「学期与真实日期同步」：新开局按真实校历学期起点对齐（保留刚生成的学段年级）
+        sync_on = bool(getattr(getattr(self, "config", None), "world", None)
+                       and getattr(self.config.world, "sync_calendar", False))
+        calendar_mod.set_sync_calendar(sync_on)
+        if sync_on:
+            calendar_mod.sync_career_to_date(st, now.date())
         st.vitae.ensure_all()
         return st
 
@@ -519,6 +666,10 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             await self._maybe_stuff(now, allowance_grants=allowance_grants)
         except Exception:  # noqa: BLE001 - 桌面小物/零食异常不影响说话与主推进
             log.debug("桌面小物与零食本拍处理失败，已跳过", exc_info=True)
+        try:
+            await self._maybe_wardrobe(now)
+        except Exception:  # noqa: BLE001 - 小衣柜异常不影响说话与主推进
+            log.debug("小衣柜本拍处理失败，已跳过", exc_info=True)
         await self._maybe_speak(now, events)
         await self._maybe_ask_money(now)
 
@@ -590,7 +741,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                     waited = 0.0
                 if waited >= meal_dialogue_mod.CONFIRM_WAIT_SECONDS:
                     # planner 没接或还没说出来，不能把后面的生活一直扣在饭点。
-                    meal_dialogue_mod.finish(state, meal_id, "offer_not_confirmed")
+                    meal_dialogue_mod.finish(state, meal_id, "offer_not_confirmed", now_ts=ts)
                     self._forget_meal_offer(meal_id)
                     self._queue_immediate_meal_settlement(row)
                     self._save()
@@ -605,7 +756,9 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                 nearly_over = slot_end_ts is not None and ts >= slot_end_ts - 360.0
                 if ts >= due_at or nearly_over:
                     outcome = "slot_ending_self_choice" if nearly_over and ts < due_at else "waited_five_minutes_self_choice"
-                    meal_dialogue_mod.finish(state, meal_id, outcome)
+                    # 5 分钟没回自动结算：吃日程自动生成的食物（row["dish"]），提示里的 xxx 也是这道菜
+                    meal_dialogue_mod.set_self_choice_preference(state, row, ts)
+                    meal_dialogue_mod.finish(state, meal_id, outcome, now_ts=ts)
                     self._forget_meal_offer(meal_id)
                     self._queue_immediate_meal_settlement(row)
                     self._save()
@@ -1065,6 +1218,71 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                 stuff_mod.commit_caution(state, tr.name, tr.key, "trinket", tr.price, quote, now)
             self._save()
 
+    async def _maybe_wardrobe(self, now: datetime) -> None:
+        """小衣柜推进：惰性建柜、在收纳地醒着时按场景换季换装、换季/缺衣时用零花钱买新衣。
+
+        你送的衣服礼物由 `_maybe_stuff` 里现有的 `due_promises` → `commit_promise` 统一拆开入柜
+        （同一批到期礼物不拆成两处调，避免把非衣服礼物提前消费掉）。
+        """
+        if self.world is None or not getattr(getattr(self.config, "world", None), "enabled", True):
+            return
+        cfg_w = getattr(self.config, "wardrobe", None)
+        if cfg_w is None or not getattr(cfg_w, "enabled", True):
+            return
+        state = self.world.state
+        existed = wardrobe_mod.wardrobe(state, create=False) is not None
+        box = wardrobe_mod.wardrobe(state, create=True, now=now)
+        if box is None:
+            return
+        dirty = not existed
+
+        at_spot, loc_now, life_kind = self._home_status(now)
+        place_label = "宿舍" if loc_now == "宿舍" else "家"
+        view = {}
+        try:
+            snap = self.world.engine.snapshot(now)
+            view = snap.get("now", {}) if isinstance(snap, dict) else {}
+        except Exception:  # noqa: BLE001
+            view = {}
+        slot_kind = str(view.get("kind") or life_kind or "free")
+
+        if getattr(cfg_w, "auto_change", True) and slot_kind != "sleep":
+            res = wardrobe_mod.sync_outfit(state, now, slot_kind=slot_kind,
+                                           at_spot=at_spot, place_label=place_label)
+            if res.get("changed"):
+                dirty = True
+
+        # 只有人在收纳地、醒着且真闲下来（free/rest），且小书桌零花钱账本开着时才自己下单买新衣服
+        cfg_s = getattr(self.config, "stuff", None)
+        stuff_on = bool(cfg_s is not None and getattr(cfg_s, "enabled", True))
+        if (getattr(cfg_w, "buy_enabled", True) and stuff_on and at_spot
+                and slot_kind in ("free", "rest")):
+            seed_val = int(getattr(getattr(state, "meta", None), "seed", 0) or 0)
+            rng = random.Random((seed_val * 1000003) ^ int(now.timestamp() // 60) ^ 0x57AD)
+            tick_s = getattr(getattr(self.config, "engine", None), "tick_seconds", 60)
+            dt_min = max(1.0, float(tick_s or 60) / 60.0)
+            item = wardrobe_mod.plan_buy(state, now, rng)
+            if item is not None and rng.random() < min(1.0, 0.6 * dt_min / 60.0):
+                owned_keys = {str(r.get("key")) for r in (box.get("items") or []) if isinstance(r, dict)}
+                if item.key in owned_keys:
+                    # 扣款前再挡一次重复，绝不先付钱后发现买重
+                    return
+                quote = stuff_mod.quote_purchase(state, item.price)
+                if quote["level"] in ("safe", "tight"):
+                    stuff_mod.pay_for(state, quote)
+                    ok_buy = wardrobe_mod.commit_buy(state, item, now, quote=quote,
+                                                     used_meal_note=quote["use_meal"] > 0,
+                                                     place_label=place_label)
+                    if not ok_buy:
+                        stuff_mod.refund_for(state, quote)
+                    else:
+                        dirty = True
+                else:
+                    if stuff_mod.commit_caution(state, item.name, item.key, "clothes", item.price, quote, now):
+                        dirty = True
+        if dirty:
+            self._save()
+
     async def _maybe_speak(self, now: datetime, events: List[LifeEvent]) -> None:
         """她想说话的时候就说话。所有门槛都不过就沉默——沉默是正常的。
 
@@ -1130,8 +1348,11 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             ptext = str(getattr(photo_impulse, "event_text", "") or "")
             impulses = list(impulses)
             for idx, existing in enumerate(impulses):
-                if (str(getattr(existing, "kind", "") or "") == "event"
-                        and ptext and ptext in str(getattr(existing, "fact", "") or "")):
+                ex_kind = str(getattr(existing, "kind", "") or "")
+                ex_ref = str(getattr(existing, "ref_id", "") or "")
+                p_ref = str(getattr(photo_impulse, "ref_id", "") or "")
+                if ((ex_kind == "event" and ptext and ptext in str(getattr(existing, "fact", "") or ""))
+                        or (ex_kind == "stuff" and p_ref and ex_ref == p_ref)):
                     # 同一件事别拆成两股互相打架的冲动：直接把它升级成「带随拍趋势」的那份
                     photo_impulse.weight = max(float(existing.weight), float(photo_impulse.weight)) + 0.02
                     impulses[idx] = photo_impulse
@@ -1263,6 +1484,9 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                 str(getattr(impulse, "bucket", "") or "shared"), now.date())
             self._save()
         elif kind == "photo":
+            # 周边小物随拍合并自 stuff 分享冲动：成功递给 planner 后把那条说话队列也销掉，不重复念叨
+            if str(getattr(impulse, "ref_id", "") or "") and self.world is not None:
+                stuff_mod.mark_talked(self.world.state, str(impulse.ref_id))
             self._note_photo_trend(impulse, now)
 
     async def _trigger_planner_speech(self, targets: List[str], impulse: Any,
@@ -1398,7 +1622,19 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         if not self._photo_probe_ok:
             return None
 
-        picked = drawing_bridge.pick_photo_event(events)
+        # 刚摆上书桌的 AI 周边（手办/吧唧/亚克力挂件）没有进引擎 tick 的 events 列表，
+        # 在 stuff 的 recent 事件里；把它们转成统一事件对象排在前面，让随拍优先拍新周边特写。
+        trinket_talk_map: Dict[str, str] = {}
+        try:
+            from types import SimpleNamespace as _SN
+            extra_ev = []
+            for tr_row in stuff_mod.recent_photo_trinkets(self.world.state, now):
+                trinket_talk_map[tr_row["text"]] = str(tr_row.get("talk_id") or "")
+                extra_ev.append(_SN(text=tr_row["text"], at=tr_row["at"],
+                                    meta={"photo_trinket": tr_row["key"]}))
+            picked = drawing_bridge.pick_photo_event(extra_ev + list(events or []))
+        except Exception:  # noqa: BLE001 - 周边事件读取出问题退回普通随拍
+            picked = picked
         if picked is None:
             return None
         kind, text = picked
@@ -1407,13 +1643,28 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                     and str(row.get("text") or "") == text):
                 return None  # 同一件事今天已经递过一次随拍趋势，不再重复
 
-        use_self = bool(getattr(cfg, "use_self_reference", True))
-        selfie_chance = min(1.0, max(0.0, int(getattr(cfg, "selfie_chance", 30) or 0) / 100.0))
-        scene_desc, is_selfie = drawing_bridge.build_prompt(
-            kind, text, random.random(), selfie_chance if use_self else 0.0)
-        is_selfie = bool(is_selfie and use_self)
+        trinket_talk_id = ""
+        if kind.startswith("trinket:"):
+            spec = stuff_mod.TRINKET_BY_KEY.get(kind.split(":", 1)[1])
+            scene_desc = stuff_mod.trinket_photo_prompt(spec) if spec is not None else ""
+            if spec is None or not scene_desc:
+                return None
+            # 拍刚买的小周边就拍小物本身，不掷自拍骰子（避免 30% 变成她自拍、周边成了背景板）
+            is_selfie = False
+            trinket_talk_id = str(trinket_talk_map.get(text, "") or "")
+        else:
+            use_self = bool(getattr(cfg, "use_self_reference", True))
+            selfie_chance = min(1.0, max(0.0, int(getattr(cfg, "selfie_chance", 30) or 0) / 100.0))
+            scene_desc, is_selfie = drawing_bridge.build_prompt(
+                kind, text, random.random(), selfie_chance if use_self else 0.0)
+            is_selfie = bool(is_selfie and use_self)
 
-        if is_selfie:
+        if kind.startswith("trinket:"):
+            fact = "她刚把新的%s摆上书桌，想拍实物特写给你看看。画面特写描述：%s" % (spec.short, scene_desc)
+            ref_hint = ("这张拍的是她桌上这件周边小物本身，不画她自己；如果她决定用图给 TA 看并调用 draw，"
+                        "绘图 prompt 直接以本段「画面特写描述」里的文字为准（保留其中的外观特征、配色和商品材质细节，"
+                        "不要只写商品名字，也不要改成别的造型或配色）")
+        elif is_selfie:
             fact = "她想给 TA 拍一张自拍（她自己出镜），分享刚才发生的事：%s。画面感觉：%s" % (text, scene_desc)
             ref_hint = ("这张是自拍/她自己出镜，可在 draw 的 reference_options 参数里传 "
                         "{\"self_reference\": \"required\", \"material_sources\": []}"
@@ -1427,10 +1678,12 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             "注意：只有 draw 真的调用/发出图了才算发了图；draw 不可用或她决定不画时，只聊这件事本身，"
             "绝不要声称「我刚拍了照」「给你发张图」。" % ref_hint
         )
+        why_txt = ("刚把新买的%s摆上书桌，想拍给 TA 看看" % spec.short
+                   if kind.startswith("trinket:") else "刚碰到挺有意思的一角，想拍下来给 TA 看看")
         return share_mod.Impulse(
-            "photo", "刚碰到挺有意思的一角，想拍下来给 TA 看看", fact,
-            weight=max(float(threshold) + 0.08, 0.64), valence=0.2, hint=hint,
-            event_text=text)
+            "photo", why_txt, fact,
+            weight=max(float(threshold) + 0.08, 0.68 if kind.startswith("trinket:") else 0.64),
+            valence=0.2, ref_id=trinket_talk_id, hint=hint, event_text=text)
 
     def _note_photo_trend(self, impulse: Any, now: datetime) -> None:
         """随拍趋势成功递给 planner 后记账：计入当日随拍次数与最小间隔（不重复扣）。"""
@@ -1482,6 +1735,12 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                     place_label="宿舍" if loc_now == "宿舍" else "家")
                 if note:
                     view["stuff_note"] = note
+            cfg_w = getattr(self.config, "wardrobe", None)
+            if cfg_w is not None and getattr(cfg_w, "enabled", True):
+                wnote = wardrobe_mod.summary_text(
+                    self.world.state, now_dt, slot_kind=str(view.get("kind") or ""))
+                if wnote:
+                    view["wardrobe_note"] = wnote
             return view, needs, events
         except Exception:  # noqa: BLE001 - 快照拿不到就不注入
             log.debug("现状快照失败，本轮不注入", exc_info=True)
@@ -1506,8 +1765,6 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         error_policy=ErrorPolicy.SKIP,
     )
     async def inject_planner_trend(self, **kwargs: Any) -> Optional[Dict[str, Any]]:
-        if not bool(getattr(self.config.voice, "inject_hints", True)):
-            return None
         if self.world is None:
             return None
         stream_id = trend.describe_stream(**kwargs)
@@ -1517,13 +1774,21 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             allowed = await self._hint_streams()
             if allowed and stream_id not in allowed:
                 return None
-            if self._hint_throttled("planner:" + stream_id):
-                return None
-            view, needs, events = self._trend_snapshot()
-            planner_text, _ = trend.trend_texts(view, needs, events)
+            # 刚问吃什么但对方没回的事实不受 inject_hints 和普通 10 分钟趋势节流拦截，
+            # 防止第二次触发时模型把上下文里自己的问句当成待答问题自己回答。
+            now_ts = datetime.now().timestamp()
+            pstate = getattr(self.world, "state", None)
+            meal_note = meal_dialogue_mod.unanswered_note(pstate, now_ts, stream_id=stream_id) if pstate is not None else ""
+            planner_text = ""
+            if bool(getattr(self.config.voice, "inject_hints", True)) and not self._hint_throttled("planner:" + stream_id):
+                view, needs, events = self._trend_snapshot()
+                planner_text, _ = trend.trend_texts(view, needs, events)
+                if planner_text:
+                    planner_text = "\n".join(x for x in (self._student_role_note(), WRITING_GUIDE, planner_text) if x)
+            if meal_note:
+                planner_text = (planner_text + "\n" + meal_note) if planner_text else meal_note
             if not planner_text:
                 return None
-            planner_text = "\n".join(x for x in (self._student_role_note(), WRITING_GUIDE, planner_text) if x)
             items, ok = trend.append_to_system(kwargs.get("items"), planner_text)
             if not ok:
                 return None
@@ -1587,12 +1852,15 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             now_ts = datetime.now().timestamp()
             state = getattr(self.world, "state", None)
             gift_text = money_flow_mod.gift_notice_text(state, now_ts, stream_id=stream_id) if state is not None else ""
+            meal_note = meal_dialogue_mod.unanswered_note(state, now_ts, stream_id=stream_id) if state is not None else ""
             parts: List[str] = []
             if bool(getattr(self.config.voice, "inject_hints", True)) and not self._hint_throttled("replyer:" + stream_id):
                 view, needs, events = self._trend_snapshot()
                 _, replyer_text = trend.trend_texts(view, needs, events)
                 if replyer_text:
                     parts.extend(x for x in (self._student_role_note(), WRITING_GUIDE, replyer_text) if x)
+            if meal_note:
+                parts.append(meal_note)
             if gift_text:
                 parts.append(gift_text)
             if not parts:
@@ -1981,13 +2249,16 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
 
             text = meal_dialogue_mod.message_text(msg)
             now = datetime.now().replace(microsecond=0)
-            matched = stuff_mod.match_gift_promise(text, self.world.state)
+            cfg_w = getattr(self.config, "wardrobe", None)
+            allow_clothes = bool(cfg_w is not None and getattr(cfg_w, "enabled", True)
+                                 and getattr(cfg_w, "gift_bind_enabled", True))
+            matched = stuff_mod.match_gift_promise(text, self.world.state, allow_clothes=allow_clothes)
             if not matched:
                 return
             msg_id = str(msg.get("message_id") or msg.get("id") or "")[:64]
             if stuff_mod.add_promise(self.world.state, matched, text, now, msg_id):
                 self._save()
-                log.info("记下了你答应给她买的小东西：%s（等她回书桌旁拆开）", matched.get("name"))
+                log.info("记下了你答应给她买的东西：%s（等她回收纳地拆开）", matched.get("name"))
         except Exception:  # noqa: BLE001 - 承诺识别失败不影响正常收消息
             log.debug("礼物承诺识别处理失败", exc_info=True)
 

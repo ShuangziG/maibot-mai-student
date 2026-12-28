@@ -244,6 +244,9 @@ def trend_texts(now_view: Dict[str, Any], needs: Dict[str, Any],
     stuff_note = _text(now_view.get("stuff_note")) if isinstance(now_view, dict) else ""
     if stuff_note:
         lines.append("手边：%s" % stuff_note[:110])
+    wardrobe_note = _text(now_view.get("wardrobe_note")) if isinstance(now_view, dict) else ""
+    if wardrobe_note:
+        lines.append("穿着：%s" % wardrobe_note[:50])
     if not lines:
         return "", ""
     body = "\n".join(lines)

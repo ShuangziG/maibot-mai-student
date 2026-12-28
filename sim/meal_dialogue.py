@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from typing import Any, Dict, Optional
 
 try:
@@ -25,6 +26,10 @@ CONFIRM_WAIT_SECONDS = 120.0   # planner 排队但没说出口，不把生活无
 NUDGE_MIN_SECONDS = 120
 NUDGE_MAX_SECONDS = 180
 HANDLED_KEEP = 24
+UNANSWERED_NOTE_SECONDS = 600.0   # 超时自选后持续 10 分钟的定时器窗口：期间压住晚到的改菜建议
+
+#: 超时就自己定、且对方始终没回应的 outcome（offer_not_confirmed/send_failed 是没问出口，delegated/推荐是对方回了）
+UNANSWERED_TIMEOUT_OUTCOMES = ("waited_five_minutes_self_choice", "slot_ending_self_choice")
 
 NUDGE_LINES = (
     "还没想好吃啥呀？再不说我可自己拍板了。",
@@ -433,7 +438,8 @@ def record_dish_or_delegate(state: Any, parsed: Optional[tuple], now_ts: float) 
     return _store_answer(state, row, parsed, float(now_ts))
 
 
-def finish(state: Any, meal_id: str, outcome: str) -> Optional[Dict[str, Any]]:
+def finish(state: Any, meal_id: str, outcome: str,
+           now_ts: Optional[float] = None) -> Optional[Dict[str, Any]]:
     box = _box(state, create=False)
     if not isinstance(box, dict):
         return None
@@ -443,9 +449,93 @@ def finish(state: Any, meal_id: str, outcome: str) -> Optional[Dict[str, Any]]:
     box.pop("pending", None)
     last = {k: row.get(k) for k in ("id", "day", "slot_id", "meal", "dish", "stream", "asked_at", "decision")}
     last["outcome"] = str(outcome or "")
+    try:
+        last["finished_at"] = float(now_ts) if now_ts is not None else time.time()
+    except (TypeError, ValueError, OverflowError):
+        last["finished_at"] = time.time()
     box["last"] = last
     mark_handled(state, str(row.get("day") or ""), str(row.get("slot_id") or ""), outcome)
     return last
+
+
+def set_self_choice_preference(state: Any, row: Dict[str, Any], now_ts: float,
+                               source: str = "self_timeout") -> str:
+    """超时没人回时，把日程计划菜（row["dish"]）写成「本人决定吃」的本顿偏好。
+
+    作为 `preferred` 传给 `plan_meal` 优先兑现（菜单池可能按菜名映射到相近菜品）；
+    来源标 `self_timeout` 不冒充用户推荐，结算后由 `note_settled_meal` 回写真实菜名。
+    """
+    box = _box(state, create=True)
+    assert box is not None
+    dish = str(row.get("dish") or "").strip()
+    if not dish:
+        return ""
+    box["preference"] = {
+        "day": row.get("day"), "slot_id": row.get("slot_id"),
+        "meal": row.get("meal"), "dish": dish, "source": str(source or "self_timeout"),
+        "at": float(now_ts),
+    }
+    return dish
+
+
+def preferred_source_for(state: Any, slot: Any, day: Optional[str] = None) -> str:
+    """当前 preference 的来源（user / self_timeout）；与 preferred_for 同一 day/slot 口径。"""
+    box = _box(state, create=False)
+    pref = box.get("preference") if isinstance(box, dict) else None
+    if not isinstance(pref, dict):
+        return ""
+    actual_day = str(day or getattr(getattr(state, "meta", None), "last_tick", "") or "")[:10]
+    if str(pref.get("day") or "") != actual_day:
+        return ""
+    if str(pref.get("slot_id") or "") != str(getattr(slot, "id", "") or ""):
+        return ""
+    return str(pref.get("source") or "user")
+
+
+def note_settled_meal(state: Any, slot: Any, menu: str, day: Optional[str] = None) -> None:
+    """结算完超时自选那顿后回写实际吃到的菜名，保证给 LLM 的 xxx 与真实结算完全一致。"""
+    box = _box(state, create=False)
+    last = box.get("last") if isinstance(box, dict) else None
+    if not isinstance(last, dict) or str(last.get("outcome") or "") not in UNANSWERED_TIMEOUT_OUTCOMES:
+        return
+    actual_day = str(day or getattr(getattr(state, "meta", None), "last_tick", "") or "")[:10]
+    if str(last.get("day") or "") != actual_day or str(last.get("slot_id") or "") != str(getattr(slot, "id", "") or ""):
+        return
+    if menu:
+        last["actual_dish"] = str(menu)
+
+
+def unanswered_note(state: Any, now_ts: float, *, stream_id: str = "") -> str:
+    """超时未获回应已自动结算后，给 planner / replyer 注入的提示句（只在同一私聊流）。
+
+    持续 10 分钟的定时器窗口（UNANSWERED_NOTE_SECONDS = 600）。她这一顿已经自己点了，
+    所以窗口内即使对方晚回复也不撤销——防止 LLM 顺着晚到的菜名改口而她日程里已经吃完。
+    模板固定：你刚询问了推荐吃什么，对方没有回应你，已经点了xxx，就按这个吃了。
+    其中 xxx 取 note_settled_meal 回写的实际结算菜 actual_dish（兜底原日程计划菜 dish）。
+    等待状态进行中、对方在超时前已回复（推荐 / 委托）均不返回。
+    """
+    box = _box(state, create=False)
+    if not isinstance(box, dict):
+        return ""
+    ts = float(now_ts)
+
+    last = box.get("last") if isinstance(box.get("last"), dict) else {}
+    if str(last.get("outcome") or "") not in UNANSWERED_TIMEOUT_OUTCOMES:
+        return ""
+    src = str(last.get("stream") or "")
+    if stream_id and src and str(stream_id) != src:
+        return ""
+    try:
+        finished_at = float(last.get("finished_at") or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return ""
+    age = ts - finished_at
+    if finished_at <= 0.0 or age < 0.0 or age > UNANSWERED_NOTE_SECONDS:
+        return ""
+    dish = str(last.get("actual_dish") or last.get("dish") or "").strip()
+    if not dish:
+        return "（你刚询问了推荐吃什么，对方没有回应你，已经点了这顿，就按这个吃了。）"
+    return "（你刚询问了推荐吃什么，对方没有回应你，已经点了%s，就按这个吃了。）" % dish
 
 
 def preferred_for(state: Any, slot: Any, day: Optional[str] = None) -> str:
