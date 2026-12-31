@@ -102,6 +102,11 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         # 注意：这里不能叫 _hint_streams，否则会遮蔽同名方法 _hint_streams()
         self._hint_streams_cache: Optional[List[str]] = None
         self._hint_streams_cache_at: float = 0.0
+        # 群会话表缓存与群主动发言独立冷却/游标（群主动默认关；私聊间隔与账本完全独立）
+        self._group_rows_cache: Optional[List[Dict[str, str]]] = None
+        self._group_rows_cache_at: float = 0.0
+        self._group_proactive_last_at: float = 0.0
+        self._group_proactive_cursor: int = 0
         # 生活随拍：绘图插件可用性探测缓存与最近递出时间（账本落 state.evolution）
         self._photo_probe_done: bool = False
         self._photo_probe_ok: bool = False
@@ -121,6 +126,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         ("desk_wardrobe", "小书桌与衣柜", ("stuff", "wardrobe")),
         ("link", "联动与扩展", ("body", "photo", "online_basic", "online_external")),
         ("advanced", "模型与高级", ("llm", "engine", "plugin")),
+        ("group", "群聊功能", ("voice_group", "voice_group_perms")),
     )
     #: (分组 key, 原配置节 source, 标题, 短说明, 字段名元组或 None=全部字段, 默认折叠)
     _CONFIG_GROUPS = (
@@ -135,7 +141,11 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
          ("money_ask_enabled", "money_ask_threshold", "money_ask_cooldown_hours", "money_gift_enabled"), False),
         ("voice_channel", "voice", "说话对象与提示注入", "只跟指定 QQ 说话、由 planner 触发开口，以及现状注入节流。",
          ("auto_stream", "target_qq", "planner_trigger", "inject_hints", "hint_interval_minutes"), False),
-        ("stuff", "stuff", "小书桌、零食与零花钱", "桌角摆件、抽屉零食和零花钱账本；送礼绑定只认指定 QQ 的私聊。", None, False),
+        ("voice_group", "voice", "群聊功能与名单（默认关闭）", "开启后名单内群收到她的日程现状注入；群消息永远不吵醒她。主动往群里说话需再开「群聊主动发言」并填主动投递群号。",
+         ("group_enabled", "group_mode", "group_ids", "group_proactive_enabled", "group_target_ids", "group_sleep_mute"), False),
+        ("voice_group_perms", "voice", "群聊互动权限（只认权限人）", "权限人 = target_qq 或群互动管理员QQ；4 项互动只认权限人，现状注入看群黑白名单。",
+         ("admin_qq", "group_money_gift_enabled", "group_stuff_gift_enabled", "group_activity_enabled", "group_meal_reply_enabled"), False),
+        ("stuff", "stuff", "小书桌、零食与零花钱", "桌角摆件、抽屉零食和零花钱账本；送礼绑定默认只认指定 QQ 私聊（群内需权限人且对应群开关开启）。", None, False),
         ("wardrobe", "wardrobe", "小衣柜（校服/常服/睡衣）", "三类衣服分夏冬；送礼收衣需要小书桌总开关和礼物开关一起开着。", None, False),
         ("body", "body", "麦麦身体联动", "与身体插件交换饥饿、作息、情绪等状态。", None, False),
         ("photo", "photo", "拍照发图（联动绘图）", "把随拍想法递给 planner，由 planner 调绘图插件画图并配话。", None, False),
@@ -163,6 +173,15 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                 "choices": ["自动", *stages_mod.MAJORS],
                 "default": "自动",
                 "placeholder": "自动（按人设或世界种子分配）",
+            }
+        voice_fields = schema.get("sections", {}).get("voice", {}).get("fields", {})
+        if isinstance(voice_fields.get("group_mode"), dict):
+            voice_fields["group_mode"] = {
+                **voice_fields["group_mode"],
+                "type": "select",
+                "ui_type": "select",
+                "choices": ["白名单", "黑名单"],
+                "default": "白名单",
             }
         return cls._apply_config_tabs(schema)
 
@@ -268,6 +287,11 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         self._photo_probe_done = False
         self._photo_probe_ok = False
         self._photo_probe_at = 0.0
+        # 群开关/黑白名单改了要立即生效，不等 5 分钟注入名单缓存
+        self._hint_streams_cache = None
+        self._hint_streams_cache_at = 0.0
+        self._group_rows_cache = None
+        self._group_rows_cache_at = 0.0
         self._sync_calendar_now(save=True)
         log.info("配置已更新（scope=%s version=%s）", scope, version)
 
@@ -660,6 +684,10 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                     log.debug("事件日志写入失败", exc_info=True)
             self._last_saved_slots += int(getattr(result, "slots_done", 0) or 0)
 
+        try:
+            await self._maybe_group_greet(now)
+        except Exception:  # noqa: BLE001
+            log.debug("群早晚安本拍处理失败，已跳过", exc_info=True)
         if await self._maybe_greet(now):
             return
         try:
@@ -671,6 +699,10 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         except Exception:  # noqa: BLE001 - 小衣柜异常不影响说话与主推进
             log.debug("小衣柜本拍处理失败，已跳过", exc_info=True)
         await self._maybe_speak(now, events)
+        try:
+            await self._maybe_group_speak(now, events)
+        except Exception:  # noqa: BLE001
+            log.debug("群主动分享本拍处理失败，已跳过", exc_info=True)
         await self._maybe_ask_money(now)
 
     # ------------------------------------------------------------ 外食时商量一句
@@ -890,7 +922,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             chance = 0.65
         if chance <= 0.0 or random.random() >= chance:
             return skip("not_this_time")
-        targets = await self._speech_targets()
+        targets = await self._private_speech_targets()
         if not targets:
             return skip("no_target")
         row = meal_dialogue_mod.create_pending(
@@ -1018,7 +1050,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         if blocked or not self._attempt_ready(now, cfg):
             return False
 
-        targets = await self._speech_targets()
+        targets = await self._private_speech_targets()
         if not targets:
             return False
 
@@ -1046,14 +1078,14 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             text = ""
             decided = False
         if text:
-            sent = 0
+            sent_streams: List[str] = []
             for stream_id in targets:
                 try:
                     await self.ctx.send.text(text, stream_id)
-                    sent += 1
+                    sent_streams.append(stream_id)
                 except Exception:  # noqa: BLE001
                     log.warning("早晚安发送失败（%s）", stream_id, exc_info=True)
-            if sent:
+            if sent_streams:
                 self._note_said(text, impulse, now)
             else:
                 decided = False
@@ -1364,7 +1396,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         if not impulses:
             return
 
-        targets = await self._speech_targets()
+        targets = await self._private_speech_targets()
         if not targets:
             return
 
@@ -1416,14 +1448,14 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                 self._save()
             return
 
-        sent = 0
+        sent_streams: List[str] = []
         for stream_id in targets:
             try:
                 await self.ctx.send.text(text, stream_id)
-                sent += 1
+                sent_streams.append(stream_id)
             except Exception:  # noqa: BLE001
                 log.warning("发送失败（%s），本轮不说", stream_id, exc_info=True)
-        if not sent:
+        if not sent_streams:
             return
         self._note_said(text, impulse, now)
 
@@ -1706,12 +1738,126 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
 
     # ------------------------------------------------------------ 现状注入
 
+    def _group_cfg(self) -> tuple:
+        voice = getattr(getattr(self, "config", None), "voice", None)
+        return (
+            bool(getattr(voice, "group_enabled", False)),
+            getattr(voice, "group_mode", "白名单"),
+            getattr(voice, "group_ids", ""),
+        )
+
+    def _group_filter(self, group_id: Any) -> bool:
+        enabled, mode, raw_list = self._group_cfg()
+        return voice_targets.group_allowed(group_id, enabled, mode, raw_list)
+
+    async def _group_rows(self, *, allow_when_disabled: bool = False) -> List[Dict[str, str]]:
+        """60 秒缓存的群会话表 [{stream_id, group_id}]；群开关关闭时默认不发起查询。"""
+        if not self._group_cfg()[0] and not allow_when_disabled:
+            return []
+        now_ts = datetime.now().timestamp()
+        cache = getattr(self, "_group_rows_cache", None)
+        cached_at = float(getattr(self, "_group_rows_cache_at", 0.0) or 0.0)
+        if cache is not None and now_ts - cached_at < 60:
+            return cache
+        rows = await voice_targets.fetch_group_streams(getattr(self, "ctx", None))
+        self._group_rows_cache = rows
+        self._group_rows_cache_at = now_ts
+        return rows
+
+    def _group_permission_qqs(self) -> set:
+        """群里互动权限人 = target_qq ∪ admin_qq（仅用于群消息权限判定，不改私聊规则）。"""
+        voice = getattr(self.config, "voice", None)
+        tq = str(getattr(voice, "target_qq", "") or "")
+        aq = str(getattr(voice, "admin_qq", "") or "")
+        return set(voice_targets.parse_qqs(tq)) | set(voice_targets.parse_qqs(aq))
+
+    def _group_sender_allowed(self, info: Dict[str, Any], msg: Dict[str, Any]) -> bool:
+        """群里的收钱/回菜/绑礼物/活跃统计只认权限人；权限人集合为空则群里一律不认。"""
+        qqs = self._group_permission_qqs()
+        if not qqs:
+            return False
+        user_info = info.get("user_info") if isinstance(info.get("user_info"), dict) else {}
+        sender = str(user_info.get("user_id") or msg.get("user_id") or "").strip()
+        return bool(sender and sender in qqs)
+
+    @staticmethod
+    def _is_group_message(msg: Dict[str, Any], info: Dict[str, Any]) -> bool:
+        chat_type = str(msg.get("chat_type") or info.get("chat_type") or "").strip().lower()
+        return bool(info.get("group_info")) or chat_type == "group" or bool(voice_targets.group_id_from_message(msg))
+
+    def _group_inbound_scope(self, msg: Dict[str, Any], info: Dict[str, Any], flag_name: str) -> Optional[str]:
+        """群入站分流：非群消息返回 None（走原版私聊逻辑）；群消息被拒绝返回空串；放行则返回群 stream_id。"""
+        if not self._is_group_message(msg, info):
+            return None
+        if not self._group_filter(voice_targets.group_id_from_message(msg)):
+            return ""
+        if not bool(getattr(getattr(self.config, "voice", None), flag_name, True)):
+            return ""
+        if not self._group_sender_allowed(info, msg):
+            return ""
+        stream_id = str(msg.get("session_id") or msg.get("stream_id") or "").strip()
+        return stream_id or ""
+
+    async def _group_sleep_mute_note(self, stream_id: str) -> str:
+        """「睡觉不回复对群聊生效」打开、且当前为放行群流、她日程正在睡觉时，提示 planner 调 wait 结束本轮。
+        只是让模型在群里不发言，绝不触碰 wake、睡眠分期或身体插件。"""
+        try:
+            if not self._group_cfg()[0]:
+                return ""
+            if not bool(getattr(getattr(self.config, "voice", None), "group_sleep_mute", False)):
+                return ""
+            if self.world is None or not self.world.is_sleeping(datetime.now()):
+                return ""
+            for row in await self._group_rows():
+                if row.get("stream_id") == stream_id and row.get("group_id") and self._group_filter(row["group_id"]):
+                    return ("【睡觉中】她此刻按作息正在睡觉，「睡觉不回复对群聊」已开启：本轮请不要调用 reply 回复群消息，"
+                            "直接调用 wait 工具（不要填 seconds 参数）结束本轮思考、等待新消息。")
+            return ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    async def _hint_scope_allowed(self, stream_id: str, allowed: List[str],
+                                  kwargs: Dict[str, Any]) -> bool:
+        """现状注入守卫：群开关开时只认 allowed（_hint_streams 完整名单，空名单不放行）；关时群一律拒、私聊照旧。"""
+        if not stream_id:
+            return False
+        if self._group_cfg()[0]:
+            # 群开关开启时，allowed（_hint_streams）已是「私聊目标 ∪ 过黑白名单的群流」完整名单，
+            # 直接按名单判定：群流反查失败或名单为空都不会漏进未放行会话，也不必每次重建群映射。
+            explicit_gid = str(kwargs.get("group_id") or "").strip()
+            if explicit_gid:
+                return self._group_filter(explicit_gid) and stream_id in allowed
+            return stream_id in allowed
+        group_id = str(kwargs.get("group_id") or "").strip()
+        chat_type = str(kwargs.get("chat_type") or "").strip().lower()
+        if not group_id and not allowed:
+            group_map = {row["stream_id"]: row["group_id"]
+                         for row in await self._group_rows(allow_when_disabled=True)}
+            group_id = group_map.get(stream_id, "")
+        if group_id or chat_type == "group":
+            return self._group_filter(group_id)
+        return not allowed or stream_id in allowed
+
+    @staticmethod
+    def _rotate_targets(targets: List[str], cursor: int) -> tuple:
+        """多目标（私聊+主动投递群）按轮换取本次首选；返回 (轮转后列表, 新游标)。单目标原样返回。"""
+        items = list(targets)
+        if len(items) <= 1:
+            return items, cursor
+        idx = int(cursor or 0) % len(items)
+        return items[idx:] + items[:idx], int(cursor or 0) + 1
+
     async def _hint_streams(self) -> List[str]:
-        """现状只注入「她会说话的那几个流」，与主动投递目标同一份名单。"""
+        """现状与入站互动共用的会话名单：私聊目标 +（群开关开时）所有过黑白名单的群流。"""
         now_ts = datetime.now().timestamp()
         if self._hint_streams_cache is not None and now_ts - self._hint_streams_cache_at < 300:
             return self._hint_streams_cache
-        streams = await self._speech_targets()
+        streams = list(await self._speech_targets())
+        if self._group_cfg()[0]:
+            for sid in voice_targets.allowed_group_streams_from_rows(
+                    await self._group_rows(), *self._group_cfg()):
+                if sid not in streams:
+                    streams.append(sid)
         self._hint_streams_cache = streams
         self._hint_streams_cache_at = now_ts
         return streams
@@ -1772,7 +1918,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             return None
         try:
             allowed = await self._hint_streams()
-            if allowed and stream_id not in allowed:
+            if not await self._hint_scope_allowed(stream_id, allowed, kwargs):
                 return None
             # 刚问吃什么但对方没回的事实不受 inject_hints 和普通 10 分钟趋势节流拦截，
             # 防止第二次触发时模型把上下文里自己的问句当成待答问题自己回答。
@@ -1787,6 +1933,9 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                     planner_text = "\n".join(x for x in (self._student_role_note(), WRITING_GUIDE, planner_text) if x)
             if meal_note:
                 planner_text = (planner_text + "\n" + meal_note) if planner_text else meal_note
+            sleep_mute_note = await self._group_sleep_mute_note(stream_id)
+            if sleep_mute_note:
+                planner_text = (planner_text + "\n" + sleep_mute_note) if planner_text else sleep_mute_note
             if not planner_text:
                 return None
             items, ok = trend.append_to_system(kwargs.get("items"), planner_text)
@@ -1845,7 +1994,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             if not stream_id:
                 return self._hook_continue(payload)
             allowed = await self._hint_streams()
-            if allowed and stream_id not in allowed:
+            if not await self._hint_scope_allowed(stream_id, allowed, kwargs):
                 return self._hook_continue(payload)
 
             # 刚收到的转账到账事实：不受普通趋势开关/10 分钟节流影响，保证本轮回复能看到「钱真收到了」。
@@ -1952,13 +2101,13 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
     @HookHandler(
         "chat.receive.after_process",
         name="mai_student_activity_rhythm",
-        description="只从目标对象的真实私聊学习分时活跃度，不保存消息内容",
+        description="从目标私聊（或群权限开启时放行群里权限人）的真实发言学习分时活跃度，不保存消息内容",
         mode=HookMode.OBSERVE,
         error_policy=ErrorPolicy.SKIP,
     )
     async def record_user_activity(self, message: Optional[Dict[str, Any]] = None,
                                    **kwargs: Any) -> None:
-        """观察真实入站私聊；群聊、通知、非目标对象与其他私聊全部排除。"""
+        """观察真实入站私聊；群消息默认忽略，仅在群子开关放行且发言人是权限人时计入。"""
         try:
             if self.world is None:
                 return
@@ -1969,27 +2118,35 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             if not isinstance(msg, dict) or msg.get("is_notify"):
                 return
             info = msg.get("message_info") if isinstance(msg.get("message_info"), dict) else {}
-            if info.get("group_info"):
+            group_stream = self._group_inbound_scope(msg, info, "group_activity_enabled")
+            if group_stream == "":
                 return
-            chat_type = str(msg.get("chat_type") or info.get("chat_type") or "").strip().lower()
-            if chat_type and chat_type != "private":
-                return
-            stream_id = str(msg.get("session_id") or msg.get("stream_id") or "").strip()
-            if not stream_id:
-                return
-            user_info = info.get("user_info") if isinstance(info.get("user_info"), dict) else {}
-            sender = str(user_info.get("user_id") or "").strip()
-            if not sender:
-                return
-            raw_target = str(getattr(cfg, "target_qq", "") or "").strip()
-            if raw_target:
-                qqs = voice_targets.parse_qqs(raw_target)
-                if not qqs or sender not in qqs:
+            if group_stream is None:
+                if info.get("group_info"):
                     return
-            # 发送者匹配还不够：只认宿主解析出的目标私聊流，漏带群标记的消息也不混入。
-            allowed = await self._hint_streams()
-            if stream_id not in allowed:
-                return
+                chat_type = str(msg.get("chat_type") or info.get("chat_type") or "").strip().lower()
+                if chat_type and chat_type != "private":
+                    return
+                stream_id = str(msg.get("session_id") or msg.get("stream_id") or "").strip()
+                if not stream_id:
+                    return
+                user_info = info.get("user_info") if isinstance(info.get("user_info"), dict) else {}
+                sender = str(user_info.get("user_id") or "").strip()
+                if not sender:
+                    return
+                raw_target = str(getattr(cfg, "target_qq", "") or "").strip()
+                if raw_target:
+                    qqs = voice_targets.parse_qqs(raw_target)
+                    if not qqs or sender not in qqs:
+                        return
+                # 发送者匹配还不够：只认宿主解析出的目标私聊流，漏带群标记的消息也不混入。
+                allowed = await self._hint_streams()
+                if stream_id not in allowed:
+                    return
+            else:
+                stream_id = group_stream
+                if stream_id not in await self._hint_streams():
+                    return
             now = datetime.now().replace(microsecond=0)
             voice_activity.record_user_message(self.world.state, now)
             # 消息频繁时也最多每 5 分钟存一次；正常节拍存档与卸载存档都会带上计数。
@@ -2002,7 +2159,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
     @HookHandler(
         "chat.receive.after_process",
         name="mai_student_meal_recommendation",
-        description="问过对方外食推荐后，只从同一私聊收下那道菜或交还选择权的答复",
+        description="问过对方外食推荐后收下答复（默认同一私聊；可开关允许放行群里权限人回答）",
         mode=HookMode.OBSERVE,
         error_policy=ErrorPolicy.SKIP,
     )
@@ -2019,23 +2176,32 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             if not isinstance(msg, dict) or msg.get("is_notify"):
                 return
             info = msg.get("message_info") if isinstance(msg.get("message_info"), dict) else {}
-            if info.get("group_info"):
+            group_stream = self._group_inbound_scope(msg, info, "group_meal_reply_enabled")
+            if group_stream == "":
                 return
-            chat_type = str(msg.get("chat_type") or info.get("chat_type") or "").strip().lower()
-            if chat_type and chat_type != "private":
-                return
-            stream_id = str(msg.get("session_id") or msg.get("stream_id") or "").strip()
-            if not stream_id or stream_id != str(row.get("stream") or ""):
-                return   # 只认刚才问了的那一个私聊，群里起哄或别人来答都不算
-            user_info = info.get("user_info") if isinstance(info.get("user_info"), dict) else {}
-            sender = str(user_info.get("user_id") or "").strip()
-            raw_target = str(getattr(self.config.voice, "target_qq", "") or "").strip()
-            if raw_target:
-                qqs = voice_targets.parse_qqs(raw_target)
-                if not sender or not qqs or sender not in qqs:
+            if group_stream is not None:
+                # 群分支只放行权限人代答私聊里的问菜；row["stream"] 不动，后续「已经点了××」提示仍回私聊提问处。
+                stream_id = group_stream
+                if stream_id not in await self._hint_streams():
                     return
-            if stream_id not in await self._hint_streams():
-                return
+            else:
+                if info.get("group_info"):
+                    return
+                chat_type = str(msg.get("chat_type") or info.get("chat_type") or "").strip().lower()
+                if chat_type and chat_type != "private":
+                    return
+                stream_id = str(msg.get("session_id") or msg.get("stream_id") or "").strip()
+                if not stream_id or stream_id != str(row.get("stream") or ""):
+                    return   # 只认刚才问了的那一个私聊，群里起哄或别人来答都不算
+                user_info = info.get("user_info") if isinstance(info.get("user_info"), dict) else {}
+                sender = str(user_info.get("user_id") or "").strip()
+                raw_target = str(getattr(self.config.voice, "target_qq", "") or "").strip()
+                if raw_target:
+                    qqs = voice_targets.parse_qqs(raw_target)
+                    if not sender or not qqs or sender not in qqs:
+                        return
+                if stream_id not in await self._hint_streams():
+                    return
             text = meal_dialogue_mod.message_text(msg)
             if not text:
                 return
@@ -2091,7 +2257,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             return
         if blocked or not self._attempt_ready(now, cfg):
             return
-        targets = await self._speech_targets()
+        targets = await self._private_speech_targets()
         if not targets:
             return
 
@@ -2147,7 +2313,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
     @HookHandler(
         "chat.receive.after_process",
         name="mai_student_money_gift",
-        description="私聊里对方明确转账/发红包给她时，把这笔钱真正记进她的零花钱余额",
+        description="对方明确转账/发红包给她时记进余额（私聊默认收；放行群里权限人由子开关控制）",
         mode=HookMode.OBSERVE,
         error_policy=ErrorPolicy.SKIP,
     )
@@ -2162,23 +2328,31 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             if not isinstance(msg, dict) or msg.get("is_notify"):
                 return
             info = msg.get("message_info") if isinstance(msg.get("message_info"), dict) else {}
-            if info.get("group_info"):
+            group_stream = self._group_inbound_scope(msg, info, "group_money_gift_enabled")
+            if group_stream == "":
                 return
-            chat_type = str(msg.get("chat_type") or info.get("chat_type") or "").strip().lower()
-            if chat_type and chat_type != "private":
-                return
-            stream_id = str(msg.get("session_id") or msg.get("stream_id") or "").strip()
-            if not stream_id:
-                return
-            user_info = info.get("user_info") if isinstance(info.get("user_info"), dict) else {}
-            sender = str(user_info.get("user_id") or "").strip()
-            raw_target = str(getattr(self.config.voice, "target_qq", "") or "").strip()
-            if raw_target:
-                qqs = voice_targets.parse_qqs(raw_target)
-                if not sender or not qqs or sender not in qqs:
+            if group_stream is not None:
+                stream_id = group_stream
+                if stream_id not in await self._hint_streams():
                     return
-            if stream_id not in await self._hint_streams():
-                return
+            else:
+                if info.get("group_info"):
+                    return
+                chat_type = str(msg.get("chat_type") or info.get("chat_type") or "").strip().lower()
+                if chat_type and chat_type != "private":
+                    return
+                stream_id = str(msg.get("session_id") or msg.get("stream_id") or "").strip()
+                if not stream_id:
+                    return
+                user_info = info.get("user_info") if isinstance(info.get("user_info"), dict) else {}
+                sender = str(user_info.get("user_id") or "").strip()
+                raw_target = str(getattr(self.config.voice, "target_qq", "") or "").strip()
+                if raw_target:
+                    qqs = voice_targets.parse_qqs(raw_target)
+                    if not sender or not qqs or sender not in qqs:
+                        return
+                if stream_id not in await self._hint_streams():
+                    return
             text = meal_dialogue_mod.message_text(msg)
             if not text:
                 return
@@ -2205,7 +2379,7 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
     @HookHandler(
         "chat.receive.after_process",
         name="mai_student_stuff_gift_promise",
-        description="你在私聊里答应给她买的小东西，记成你送的并等到货",
+        description="对方答应给她买的小东西/衣服记成你送的并等到货（私聊默认生效；群权限人由子开关控制）",
         mode=HookMode.OBSERVE,
         error_policy=ErrorPolicy.SKIP,
     )
@@ -2213,7 +2387,8 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
                                         **kwargs: Any) -> None:
         """识别「给你买XX/送你XX」承诺：不在这里插话，只挂承诺账本等她回家拆开。
 
-        与红包/转账入账完全分开，不受 money_gift_enabled 开关影响；群聊、非指定对象忽略。
+        与红包/转账入账完全分开，不受 money_gift_enabled 开关影响；私聊只认原口径，
+        群聊需群开关、黑白名单与群送礼子开关放行且发言人为权限人（target_qq ∪ admin_qq）。
         """
         try:
             if self.world is None or not bool(getattr(self.config.world, "enabled", True)):
@@ -2227,25 +2402,33 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
             if not isinstance(msg, dict) or msg.get("is_notify"):
                 return
             info = msg.get("message_info") if isinstance(msg.get("message_info"), dict) else {}
-            if info.get("group_info"):
+            group_stream = self._group_inbound_scope(msg, info, "group_stuff_gift_enabled")
+            if group_stream == "":
                 return
-            chat_type = str(msg.get("chat_type") or info.get("chat_type") or "").strip().lower()
-            if chat_type and chat_type != "private":
-                return
-            stream_id = str(msg.get("session_id") or msg.get("stream_id") or "").strip()
-            if not stream_id:
-                return
-            allowed = await self._hint_streams()
-            if stream_id not in allowed:
-                return
-            raw_target = str(getattr(self.config.voice, "target_qq", "") or "").strip()
-            sender_id = ""
-            user_info = info.get("user_info") if isinstance(info.get("user_info"), dict) else {}
-            sender_id = str(user_info.get("user_id") or msg.get("user_id") or "").strip()
-            if raw_target:
-                qqs = voice_targets.parse_qqs(raw_target)
-                if not sender_id or not qqs or sender_id not in qqs:
+            if group_stream is not None:
+                stream_id = group_stream
+                if stream_id not in await self._hint_streams():
                     return
+            else:
+                if info.get("group_info"):
+                    return
+                chat_type = str(msg.get("chat_type") or info.get("chat_type") or "").strip().lower()
+                if chat_type and chat_type != "private":
+                    return
+                stream_id = str(msg.get("session_id") or msg.get("stream_id") or "").strip()
+                if not stream_id:
+                    return
+                allowed = await self._hint_streams()
+                if stream_id not in allowed:
+                    return
+                raw_target = str(getattr(self.config.voice, "target_qq", "") or "").strip()
+                sender_id = ""
+                user_info = info.get("user_info") if isinstance(info.get("user_info"), dict) else {}
+                sender_id = str(user_info.get("user_id") or msg.get("user_id") or "").strip()
+                if raw_target:
+                    qqs = voice_targets.parse_qqs(raw_target)
+                    if not sender_id or not qqs or sender_id not in qqs:
+                        return
 
             text = meal_dialogue_mod.message_text(msg)
             now = datetime.now().replace(microsecond=0)
@@ -2324,18 +2507,239 @@ class MaiStudentPlugin(WebUI, LifeAPI, MaiBotPlugin):
         except Exception:  # noqa: BLE001 - 钩子异常不能打断回复主链
             log.debug("私聊唤醒处理失败，按原状态继续", exc_info=True)
 
-    async def _speech_targets(self) -> List[str]:
-        """发给谁：配置里写的是 QQ 号，发送前解析成宿主私聊流 stream_id。
+    async def _private_speech_targets(self) -> List[str]:
+        """纯私聊主动目标流别名（委托 _speech_targets，保持原有测试桩与外部替换行为兼容）。"""
+        return list(await self._speech_targets())
 
-        留空时仍只在「只有一条私聊流」时自动用它；解析不到就沉默，
-        不把 QQ 号或非 QQ 号内容直接当作 stream_id 发出去。
+    async def _speech_targets(self) -> List[str]:
+        """纯私聊主动目标流（与 HEAD 原版 _speech_targets 完全一致）：解析 target_qq 为私聊 stream_id。
+
+        群的目标流不进这里：现状注入名单在 _hint_streams() 里单独追加放行群，
+        群主动投递目标由 _group_delivery_targets() 单独解析，保证私聊目标不受群开关影响。
         """
         cfg = self.config.voice
         raw = str(getattr(cfg, "target_qq", "") or "")
-        return await voice_targets.resolve_targets(
+        return list(await voice_targets.resolve_targets(
             self.ctx, raw,
             auto_stream=bool(getattr(cfg, "auto_stream", True)),
-        )
+        ))
+
+    # ------------------------------------------------------------ 群主动发言（独立开关，不挤占私聊）
+
+    async def _group_delivery_targets(self) -> List[str]:
+        """群主动发言目标群流：群总开关 + group_proactive_enabled + 过黑白名单的 group_target_ids。"""
+        if not self._group_cfg()[0]:
+            return []
+        voice = getattr(self.config, "voice", None)
+        if not bool(getattr(voice, "group_proactive_enabled", False)):
+            return []
+        raw_groups = str(getattr(voice, "group_target_ids", "") or "").strip()
+        if not raw_groups:
+            return []
+        return voice_targets.resolve_group_targets_from_rows(
+            await self._group_rows(), raw_groups, *self._group_cfg())
+
+    def _group_gate_reason(self, now: datetime, *, ignore_hours: bool = False) -> str:
+        """群主动独立门槛：不看私聊 daily_limit / said.last_at，只守主动总开关、作息/上课与群自身间隔。"""
+        cfg = getattr(self.config, "voice", None)
+        if not bool(getattr(cfg, "proactive_enabled", True)):
+            return "主动说话总开关关闭"
+        slot_kind = ""
+        try:
+            view = (self.world.snapshot(now) or {}).get("now", {}) if self.world is not None else {}
+            slot_kind = str(view.get("kind") or "")
+        except Exception:  # noqa: BLE001
+            slot_kind = ""
+        if not ignore_hours:
+            start_hour = int(getattr(cfg, "start_hour", 7) or 0)
+            end_hour = int(getattr(cfg, "end_hour", 22) or 22)
+            if now.hour < start_hour:
+                return "还没到说话的点"
+            if now.hour >= end_hour and not (slot_kind in ("free", "break", "meal", "rest") and now.hour <= 23):
+                return "已经到睡觉的点了"
+        if bool(getattr(cfg, "quiet_in_class", True)) and slot_kind in ("class", "study", "exam"):
+            return "在上课，不打扰"
+        if slot_kind == "sleep":
+            return "睡着了"
+        gap = int(getattr(cfg, "min_gap_minutes", 45) or 0)
+        last_ts = float(getattr(self, "_group_proactive_last_at", 0.0) or 0.0)
+        if gap > 0 and last_ts > 0 and (now.timestamp() - last_ts) < gap * 60:
+            return "群主动间隔未到"
+        return ""
+
+    async def _trigger_group_planner(self, stream_id: str, impulse: Any) -> bool:
+        """把群主动趋势递给目标群的 planner；不登记 _pending_trend、不碰 _last_attempt_at，绝不挤私聊确认槽。"""
+        maisaka = getattr(self.ctx, "maisaka", None)
+        trigger = getattr(getattr(maisaka, "proactive", None), "trigger", None)
+        if not callable(trigger):
+            return False
+        kind = str(getattr(impulse, "kind", "") or "share")
+        reason = trend.trigger_reason(getattr(impulse, "why", ""), getattr(impulse, "fact", ""))
+        hint = str(getattr(impulse, "hint", "") or "").strip()
+        if hint:
+            reason = reason.rstrip("。") + "。" + hint
+        if kind in ("photo", "stuff"):
+            kind = "share"
+        try:
+            result = await trigger(stream_id=stream_id, intent=kind, reason=reason)
+        except Exception:  # noqa: BLE001
+            log.debug("群主动趋势递 planner 失败，退回润色直发", exc_info=True)
+            return False
+        if isinstance(result, dict) and (result.get("success") is False or result.get("queued") is False):
+            log.warning("群主动趋势没有排上轮次，退回润色直发：%s", result)
+            return False
+        log.info("群主动趋势已递给 planner（%s）：%s",
+                 stream_id, str(getattr(impulse, "fact", "") or "")[:50])
+        return True
+
+    def _note_group_talked(self, impulse: Any) -> None:
+        """群直发成功后只翻篇小物等实物标记；不写 said 账本，不更新 said.last_at 或 _said_today。"""
+        if self.world is not None and str(getattr(impulse, "kind", "") or "") == "stuff":
+            stuff_mod.mark_talked(self.world.state, str(getattr(impulse, "ref_id", "") or ""))
+
+    def _group_greet_done(self, state: Any, kind: str, key: str) -> bool:
+        evo = getattr(state, "evolution", None)
+        store = evo.get("group_greet_done") if isinstance(evo, dict) else None
+        return bool(isinstance(store, dict) and store.get("date") == str(key)
+                    and kind in (store.get("done") or []))
+
+    def _mark_group_greet_done(self, state: Any, kind: str, key: str) -> None:
+        evo = getattr(state, "evolution", None)
+        if not isinstance(evo, dict):
+            return
+        store = evo.get("group_greet_done")
+        if not isinstance(store, dict) or store.get("date") != str(key):
+            store = {"date": str(key), "done": []}
+            evo["group_greet_done"] = store
+        done = store.setdefault("done", [])
+        if isinstance(done, list) and kind not in done:
+            done.append(kind)
+
+    async def _maybe_group_greet(self, now: datetime) -> bool:
+        """群主动早晚安：独立于私聊 _maybe_greet，写独立的群早晚安账本，每次只往一个投递群发起。"""
+        if self.world is None:
+            return False
+        voice = self.config.voice
+        if not bool(getattr(voice, "greeting_enabled", True)):
+            return False
+        targets = await self._group_delivery_targets()
+        if not targets or self._group_gate_reason(now, ignore_hours=True):
+            return False
+        state = self.world.state
+        try:
+            now_view = self.world.snapshot(now).get("now", {}) or {}
+        except Exception:  # noqa: BLE001
+            now_view = {}
+        slot_kind = str(now_view.get("kind") or "")
+        if slot_kind == "sleep":
+            return False
+        try:
+            today_bounds = self.world.engine._bounds(now.date()) or {}
+            prev_bounds = {}
+            if now.hour < 3:
+                prev_bounds = self.world.engine._bounds(now.date() - timedelta(days=1)) or {}
+            bounds = greeting_mod.night_bounds(today_bounds, prev_bounds, now)
+            window = int(getattr(voice, "greeting_window_minutes", 45) or 45)
+            kind = greeting_mod.pick_kind(state, now, now_view, bounds, window)
+        except Exception:  # noqa: BLE001
+            return False
+        if not kind:
+            return False
+        lkey = greeting_mod.ledger_key(kind, now)
+        if self._group_greet_done(state, kind, lkey):
+            return False
+
+        try:
+            from .voice import share as share_mod
+        except ImportError:  # pragma: no cover - 单测以插件目录为根
+            from voice import share as share_mod
+        rotated, cur = self._rotate_targets(targets, getattr(self, "_group_proactive_cursor", 0))
+        self._group_proactive_cursor = cur
+        stream_id = rotated[0]
+        impulse = greeting_mod.build_impulse(kind, now_view)
+        self._group_proactive_last_at = now.timestamp()
+
+        if bool(getattr(voice, "planner_trigger", True)):
+            if await self._trigger_group_planner(stream_id, impulse):
+                self._mark_group_greet_done(state, kind, lkey)
+                self._save()
+                return True
+        try:
+            text = await share_mod.decide(
+                impulse, state, self._llm_generate,
+                enabled=bool(getattr(getattr(self.config, "llm", None), "enabled", True)),
+                task_name=str(self.config.llm.task_for("polish")),
+            )
+        except Exception:  # noqa: BLE001
+            text = ""
+        if text:
+            try:
+                await self.ctx.send.text(text, stream_id)
+            except Exception:  # noqa: BLE001
+                log.warning("群早晚安发送失败（%s）", stream_id, exc_info=True)
+                self._save()
+                return False
+            self._mark_group_greet_done(state, kind, lkey)
+        self._save()
+        return True
+
+    async def _maybe_group_speak(self, now: datetime, events: List[LifeEvent]) -> None:
+        """群主动普通分享：候选不含随拍 photo，每次轮换取一个投递群，不动私聊任何计数与冷却。"""
+        if self.world is None:
+            return
+        voice = self.config.voice
+        targets = await self._group_delivery_targets()
+        if not targets or self._group_gate_reason(now):
+            return
+        try:
+            from .voice import share as share_mod
+        except ImportError:  # pragma: no cover - 单测以插件目录为根
+            from voice import share as share_mod
+        threshold = float(getattr(voice, "share_threshold", 0.55) or 0.55)
+        try:
+            impulses = [i for i in share_mod.candidates(self.world.state, events,
+                                                       threshold=threshold, now=now)
+                        if str(getattr(i, "kind", "") or "") != "photo"]
+        except Exception:  # noqa: BLE001
+            return
+        try:
+            at_home_now = self._home_status(now)[0]
+        except Exception:  # noqa: BLE001
+            at_home_now = False
+        if not at_home_now:
+            impulses = [i for i in impulses if getattr(i, "kind", "") != "stuff"]
+        if not impulses:
+            return
+
+        rotated, cur = self._rotate_targets(targets, getattr(self, "_group_proactive_cursor", 0))
+        self._group_proactive_cursor = cur
+        stream_id = rotated[0]
+        impulse = impulses[0]
+        self._group_proactive_last_at = now.timestamp()
+
+        if bool(getattr(voice, "planner_trigger", True)):
+            if await self._trigger_group_planner(stream_id, impulse):
+                self._save()
+                return
+        if not bool(getattr(getattr(self.config, "llm", None), "enabled", True)):
+            return
+        try:
+            text = await share_mod.decide(
+                impulse, self.world.state, self._llm_generate,
+                enabled=True,
+                task_name=str(self.config.llm.task_for("polish")),
+            )
+        except Exception:  # noqa: BLE001
+            text = ""
+        if text:
+            try:
+                await self.ctx.send.text(text, stream_id)
+            except Exception:  # noqa: BLE001
+                log.warning("群主动消息发送失败（%s）", stream_id, exc_info=True)
+                self._save()
+                return
+            self._note_group_talked(impulse)
+        self._save()
 
     # ------------------------------------------------------------ 人设与联网背景
 

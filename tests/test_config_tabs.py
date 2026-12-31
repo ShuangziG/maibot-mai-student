@@ -36,7 +36,7 @@ def _all_fields_by_section() -> dict:
 def _fixture_schema() -> dict:
     fmap = _all_fields_by_section()
     return {
-        "plugin_info": {"name": "麦麦生活-可能是学生", "version": "1.6.0"},
+        "plugin_info": {"name": "麦麦生活-可能是学生", "version": "1.7.0"},
         "layout": {"type": "auto", "tabs": []},
         "sections": {
             sec: {
@@ -61,13 +61,14 @@ def test_tabs_cover_every_field_once_and_keep_toml_names(monkeypatch):
     assert schema["layout"]["type"] == "tabs"
     tabs = schema["layout"]["tabs"]
     assert [t["title"] for t in tabs] == [
-        "基础设定", "作息与睡觉", "主动说话与要钱", "小书桌与衣柜", "联动与扩展", "模型与高级",
+        "基础设定", "作息与睡觉", "主动说话与要钱",
+        "小书桌与衣柜", "联动与扩展", "模型与高级", "群聊功能",
     ]
     # 每个分组卡片恰好出现在一个 tab 里，且 schema["sections"] 没有孤儿分组
     shown = [s for t in tabs for s in t["sections"]]
     assert len(shown) == len(set(shown)) and set(shown) == set(schema["sections"])
 
-    # (原 TOML 节名, 字段名) 与原始配置 86 个字段一一对应，保存不会写出新节或丢字段
+    # (原 TOML 节名, 字段名) 与原始配置全部字段一一对应，保存不会写出新节或丢字段
     expected_pairs = {(sec, f) for sec, fields in _all_fields_by_section().items() for f in fields}
     paths = _paths(schema)
     assert len(paths) == len(set(paths)) == len(expected_pairs)
@@ -84,7 +85,7 @@ def test_tabs_cover_every_field_once_and_keep_toml_names(monkeypatch):
         assert schema["sections"][key]["collapsed"] is True
     for key in ("world", "wardrobe", "stuff", "voice_basic", "voice_money"):
         assert schema["sections"][key]["collapsed"] is False
-    assert schema["plugin_info"]["version"] == "1.6.0"
+    assert schema["plugin_info"]["version"] == "1.7.0"
     assert raw["layout"]["type"] == "auto"
 
 

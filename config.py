@@ -15,7 +15,7 @@ from pydantic import field_validator
 
 from maibot_sdk import Field, PluginConfigBase
 
-CONFIG_VERSION = "1.6.0"
+CONFIG_VERSION = "1.7.0"
 
 
 def setting(label: str, **kwargs):
@@ -94,6 +94,11 @@ def task_normalize(value: Any, default: str) -> str:
 def _task_token(value: Any, default: str) -> str:
     """中文任务名 → 宿主任务 token（planner / utils）。"""
     return {v: k for k, v in _TASK_LEGACY.items()}.get(str(value or "").strip(), default)
+
+
+def group_mode_normalize(value: Any) -> str:
+    """群名单模式：兼容旧英文 whitelist/blacklist，统一成中文「白名单」/「黑名单」。"""
+    return "黑名单" if str(value or "").strip().lower() in ("blacklist", "黑名单") else "白名单"
 
 
 class PluginSection(PluginConfigBase):
@@ -519,6 +524,67 @@ class VoiceSection(PluginConfigBase):
         le=120,
         description="同一条聊天流两次注入现状的最短间隔，太密会吵。",
     )
+    group_enabled: bool = setting(
+        "开启群聊功能",
+        default=False,
+        description="开启后，名单允许的群会收到她的日程现状注入（群消息本身不会吵醒她、也不会直接改她的睡眠状态）。主动往群里发消息需再打开「群聊主动发言」开关并填主动投递群号。关闭时完全只按私聊生效。",
+    )
+    group_mode: str = setting(
+        "群名单模式",
+        default="白名单",
+        description="白名单：只对名单里的群生效（名单留空则所有群都不生效）；黑名单：除名单里的群以外都生效（名单留空则所有群都生效）。",
+        json_schema_extra={"placeholder": "白名单"},
+    )
+    group_ids: str = setting(
+        "群号黑白名单",
+        default="",
+        description="填群号，多个用逗号或空格隔开。白名单模式下只有这些群生效；黑名单模式下这些群不生效、其余群生效。",
+    )
+    group_proactive_enabled: bool = setting(
+        "群聊主动发言",
+        default=False,
+        description="默认关：她只把日程现状提供给群看，不主动往群里发起话题。打开后：需群总开关打开、群过黑白名单且填了主动投递群号，她会把普通主动分享和早晚安额外轮流发往投递群；私聊主动发言照常独立进行，不占私聊每日次数也不挤私聊开口间隔。",
+    )
+    group_target_ids: str = setting(
+        "主动投递群号",
+        default="",
+        description="「群聊主动发言」开关打开后，往这些群号轮流投递普通主动分享和早晚安（逗号或空格分隔，且须通过黑白名单）；留空则不主动往群里发。问吃什么和要钱只在私聊发起。",
+    )
+    group_sleep_mute: bool = setting(
+        "睡觉不回复对群聊生效",
+        default=False,
+        description="默认关：她日程睡觉时群聊也能照常聊天，睡眠和日程不受影响。打开后：她日程睡觉时，提示群里的规划器调用 wait 结束本轮、不在群里回复；只是让模型不在群里说话，不会改变她的睡眠状态。",
+    )
+    admin_qq: str = setting(
+        "群互动管理员QQ",
+        default="",
+        description="群里互动的额外权限人（填 1 个或多个 QQ，逗号或空格分隔）。群里权限人 = 「投递给谁（QQ 号）」里的人 + 这里填的号；只决定群里的权限，私聊原有规则不变。4 项群互动对无权限群友一律不认（现状注入仍按群黑白名单放行）。",
+    )
+    group_money_gift_enabled: bool = setting(
+        "群里收权限人的转账",
+        default=True,
+        description="开启后，放行群里权限人（target_qq 或管理员QQ）明确说的转账/红包才入账，到账提示注入该群当轮回复；无权限群友一律不收。需群总开关打开且群过黑白名单。",
+    )
+    group_stuff_gift_enabled: bool = setting(
+        "群里绑权限人的送礼承诺",
+        default=True,
+        description="开启后，放行群里权限人说的「给你买XX/送你XX」才记成送礼承诺并等到货；无权限群友不绑。需小书桌「把你答应给她买的记成礼物」开启，绑衣服类承诺还需小衣柜「把你答应给她买的衣服记成礼物」开启；另需群总开关打开且群过黑白名单。",
+    )
+    group_activity_enabled: bool = setting(
+        "群里计入权限人活跃统计",
+        default=True,
+        description="开启后，只把放行群里权限人的发言计入分时活跃分布；无权限群友发言不计。需分时活跃自适应与群总开关开启，且群过黑白名单。",
+    )
+    group_meal_reply_enabled: bool = setting(
+        "群里权限人可答外食问菜",
+        default=True,
+        description="外食问吃什么只在私聊发起；开启后，私聊里那句问菜正在等答复时，权限人在放行群里报菜名也会被采纳，结果写进这一顿偏好；超时自动定菜后那句持续 10 分钟的「已经点了××」提示仍只回私聊提问流，不进群。无权限群友报菜名不收。",
+    )
+
+    @field_validator("group_mode", mode="before")
+    @classmethod
+    def _normalize_group_mode_field(cls, value: Any) -> str:
+        return group_mode_normalize(value)
 
 
 class WakeSection(PluginConfigBase):

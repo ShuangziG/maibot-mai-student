@@ -267,6 +267,7 @@ def make_plugin(monkeypatch, *, kind="free", now=EVENING, adaptive=True, planner
         return ["stream-1"]
 
     plugin._speech_targets = targets
+    plugin._private_speech_targets = targets
     monkeypatch.setattr(plugin_mod.random, "random", lambda: 0.0)
     return plugin, box
 
@@ -683,7 +684,7 @@ def test_observer_persists_immediately_then_throttles_saves(monkeypatch, tmp_pat
 def test_config_exposes_enabled_switch_with_bounded_limit():
     from config import (CONFIG_VERSION, WorldSection, VoiceSection, LLMSection,
                         difficulty_token, term_token)
-    assert CONFIG_VERSION == "1.6.0"
+    assert CONFIG_VERSION == "1.7.0"
     # 选择字段值即下拉框显示文字：默认值必须是中文，旧英文值不能回来
     assert WorldSection.difficulty == "普通"
     assert WorldSection.stage == "自动"
