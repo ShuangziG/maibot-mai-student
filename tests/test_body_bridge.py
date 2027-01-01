@@ -406,6 +406,24 @@ def test_write_legacy_mood_alias_goes_to_apply_emotion():
     assert api.names() == ["apply_emotion"]
     assert got["op"] == "apply_emotion"
     assert api.calls[0][1]["reason"] == "课堂"
+    assert api.calls[0][1]["tone_delta"] == 0.0
+
+
+def test_write_emotion_passes_tone_delta():
+    """tone_delta 透传给身体 apply_emotion，并纳入幂等键区分。"""
+    bridge, api = make_bridge()
+    run(bridge.write([{"kind": "mood", "valence": -9.0, "tone_delta": -7.5,
+                       "request_id": "w2:mood"}]))
+    assert api.names() == ["apply_emotion"]
+    assert api.calls[0][1]["tone_delta"] == -7.5
+    # 不同 tone_delta 的自动幂等键不同
+    b2, api2 = make_bridge()
+    run(b2.write([
+        {"kind": "mood", "at": "2026-01-01T10:00", "valence": -9.0, "tone_delta": -5.0},
+        {"kind": "mood", "at": "2026-01-01T10:00", "valence": -9.0, "tone_delta": -9.0},
+    ]))
+    rids = [call[1]["request_id"] for call in api2.calls]
+    assert len(rids) == 2 and rids[0] != rids[1]
 
 
 def test_write_timeout_returns_structure_and_allows_retry():

@@ -765,10 +765,21 @@ def apply_body(state: WorldState, readings: Optional[Dict[str, Any]]) -> None:
 
 # ---------------------------------------------------------------- 身体桥（写）
 
-#: 值得写回身体的情绪类事件（其余事件只留在我们自己的存档里）
-_MOOD_KINDS = ("身体", "人际", "学业", "制度", "关系", "课堂")
+#: 纯生理成因的课堂异常：痛经、低血糖，身体侧 pain / 血糖通路已经压情绪和抬压力，
+#: 跳过情绪写回以免叠加。
+_PHYSIO_ANOMALIES = frozenset({"period_cramp", "low_blood_sugar"})
 
-#: 单次写回上限：一次结算不该给身体塞一屏指令
+#: 触发情绪写回的最小 |valence|：过滤 ±0.15 以内的日常流水账，少发空 RPC、少占名额
+_MOOD_MIN_VALENCE = 0.15
+
+#: 底色增量换算与限幅：mood_tone 是 -60~+40、τ=4h 的慢变量，小步慢推
+_TONE_GAIN = 26.0
+_TONE_SINGLE_MIN, _TONE_SINGLE_MAX = -16.0, 12.0
+#: 单轮结算的正/负向底色增量额度各自封顶，保证净偏移落在 [-26, +18] 内不叠爆
+_TONE_ROUND_POS_CAP = 18.0
+_TONE_ROUND_NEG_CAP = 26.0
+
+#: 单次写回上限：一次结算不该给身体塞一屏指令（非情绪写回优先，情绪补足剩余名额）
 WRITEBACK_CAP = 12
 
 
@@ -782,12 +793,16 @@ def _request_id(ev: LifeEvent) -> str:
 
 
 def plan_writeback(state: WorldState, events: Optional[List[LifeEvent]]) -> List[Dict[str, Any]]:
-    """把事件翻译成身体插件的写操作（log_meal / adjust_mood）。
+    """把事件翻译成身体插件的写操作（log_meal / adjust_mood 等）。
 
     产出是纯 JSON 原生类型，调用方直接 `bridge.write(list)`。
     带 `from_body` 标记的事件不回写，避免「读进来又写回去」的回声。
+    吃饭、开药申请、吃药、运动排在情绪条目之前，保证不被情绪写回挤掉名额。
     """
     out: List[Dict[str, Any]] = []
+    mood_ops: List[Dict[str, Any]] = []
+    tone_pos_sum = 0.0
+    tone_neg_sum = 0.0
     seen: set = set()
     for ev in events or []:
         if not isinstance(ev, LifeEvent):
@@ -859,21 +874,37 @@ def plan_writeback(state: WorldState, events: Optional[List[LifeEvent]]) -> List
             })
 
         valence = _clamp(getattr(ev, "valence", 0.0) or 0.0, -1.0, 1.0)
-        if ev.kind in _MOOD_KINDS or abs(valence) >= 0.20:
+        anomaly = str(meta.get("anomaly") or "")
+        is_physio = ev.kind == "身体" or anomaly in _PHYSIO_ANOMALIES
+        if not is_physio and abs(valence) >= _MOOD_MIN_VALENCE:
+            tone = _clamp(valence * _TONE_GAIN, _TONE_SINGLE_MIN, _TONE_SINGLE_MAX)
+            if tone > 0.0:
+                room = max(0.0, _TONE_ROUND_POS_CAP - tone_pos_sum)
+                tone = min(tone, room)
+                tone_pos_sum += tone
+            elif tone < 0.0:
+                room = max(0.0, _TONE_ROUND_NEG_CAP - tone_neg_sum)
+                tone = -min(-tone, room)
+                tone_neg_sum += -tone
             label = str(meta.get("interaction") or meta.get("trigger")
                         or meta.get("meal") or ev.kind)
-            out.append({
+            mood_ops.append({
                 "op": "adjust_mood",
                 "kind": "mood",
-                "stress_delta": int(round(-valence * 12.0)),
-                "valence": int(round(valence * 80.0)),
+                # 底色增量交给身体 apply_emotion(tone_delta=...)（身体 1.5.5+ 生效；
+                # 旧版身体 **kwargs 吞掉不报错，仍按下方 valence/stress_delta 生效）
+                "tone_delta": round(tone, 1),
+                # 一时情绪与短脉冲压力收小：大头已由 tone_delta 走 4h 底色与欣快/烦躁
+                "stress_delta": int(max(-6, min(6, round(-valence * 10.0)))),
+                "valence": round(max(-18.0, min(18.0, valence * 30.0)), 1),
                 "reason": label,          # body_bridge 用 reason
                 "label": label,           # 审计用
                 "request_id": rid + ":mood",
             })
-        if len(out) >= WRITEBACK_CAP:
-            break
-    return out[:WRITEBACK_CAP]
+
+    head = out[:WRITEBACK_CAP]
+    room_left = max(0, WRITEBACK_CAP - len(head))
+    return head + mood_ops[:room_left]
 
 
 __all__ = [

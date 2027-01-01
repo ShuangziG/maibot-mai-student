@@ -99,7 +99,8 @@ _OP_ALIAS: Dict[str, str] = {
 #: 派生 request_id 时按固定顺序取的内容字段：同一份内容必然得到同一个键，
 #: 于是「重放同一条动作」不会在身体里生效两次。
 _ID_FIELDS: Dict[str, Tuple[str, ...]] = {
-    OP_EMOTION: ("valence", "intensity", "stress_delta", "depression_delta", "label", "reason"),
+    OP_EMOTION: ("valence", "intensity", "stress_delta", "depression_delta",
+                 "tone_delta", "label", "reason"),
     OP_EXERCISE: ("exercise", "name", "label", "minutes", "note"),
     OP_MEAL: ("items", "note", "portion", "meal_kind"),
     OP_DRINK: ("items", "note", "portion"),
@@ -682,6 +683,7 @@ class BodyBridge:
                 "valence": _num(action, "valence") or 0.0,
                 "stress_delta": _num(action, "stress_delta") or 0.0,
                 "depression_delta": _num(action, "depression_delta") or 0.0,
+                "tone_delta": _num(action, "tone_delta") or 0.0,
                 "label": _text_of(action.get("label"))[:80],
                 "reason": _text_of(action.get("reason") or action.get("label"))[:160],
                 "source": self._source,

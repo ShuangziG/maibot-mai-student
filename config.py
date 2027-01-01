@@ -15,7 +15,7 @@ from pydantic import field_validator
 
 from maibot_sdk import Field, PluginConfigBase
 
-CONFIG_VERSION = "1.7.0"
+CONFIG_VERSION = "1.7.1"
 
 
 def setting(label: str, **kwargs):

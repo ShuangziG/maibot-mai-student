@@ -705,10 +705,15 @@ def test_plan_writeback_builds_ops_from_events():
     echo = LifeEvent(at="2026-03-05T12:20:00", slot="lunch", kind="身体", valence=0.3,
                      text="身体自己报的", meta={"from_body": True})
 
-    ops = physiology.plan_writeback(st, [meal, echo, "garbage", None])
+    social = LifeEvent(at="2026-03-05T12:25:00", slot="lunch", kind="人际", valence=-0.5,
+                       text="吃饭时跟同学闹了别扭", tags=["人际"])
+    ops = physiology.plan_writeback(st, [meal, social, echo, "garbage", None])
     kinds = [o["op"] for o in ops]
     assert "log_meal" in kinds
     assert "adjust_mood" in kinds
+    # 纯生理吃饭事件不再重复写情绪；社会事件才写
+    assert all(o["kind"] != "mood" or "盖饭" not in str(o.get("note", "")) for o in ops)
+    assert any(o["kind"] == "mood" and o.get("tone_delta", 0) < 0 for o in ops)
     # 真实 interfaces/body_bridge.write() 按 kind 分派（meal / mood），必须对上
     assert {o["kind"] for o in ops} == {"meal", "mood"}
     assert all(o.get("reason") for o in ops if o["kind"] == "mood")
@@ -717,7 +722,7 @@ def test_plan_writeback_builds_ops_from_events():
     json.dumps(ops)          # 必须是可直接写给身体的 JSON 原生结构
 
     again = physiology.plan_writeback(st, [meal])
-    first = [o for o in ops if "身体自己报的" not in str(o.get("note", ""))]
+    first = [o for o in ops if o["kind"] == "meal"]
     assert [o["request_id"] for o in again] == [o["request_id"] for o in first[:len(again)]]
 
     bridge = _BodyBridge({"ok": True})
